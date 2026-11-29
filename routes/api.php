@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\BotNetController;
 use App\Http\Controllers\FileSystemController;
 use App\Http\Controllers\FundController;
+use App\Http\Controllers\OsintController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\RealtorController;
 use App\Http\Controllers\ResolveController;
@@ -61,6 +62,8 @@ Route::prefix('v1/')->group(function () {
         Route::post('products/save/{uuid}', [ProductController::class, 'save_products']);
         Route::post('products/find/{uuid}', [ProductController::class, 'find_product']);
         Route::post('products/delete/{uuid}', [ProductController::class, 'delete_product']);
+
+        Route::post('client/public/index.json', [OsintController::class, 'xsearch_index_data']);
 
         Route::post('client/store/journals/{uuid}/all', [FundController::class, 'journals_all']);
         Route::post('client/store/sales/{uuid}/all', [SalesController::class, 'store_sales']);

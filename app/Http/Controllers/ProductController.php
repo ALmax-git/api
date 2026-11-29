@@ -245,6 +245,7 @@ class ProductController extends Controller
 
                 $base = url('/') . '8080';
             }
+            $base = 'https://api.almaxcloud.com';
 
             foreach ($request->file('files') as $file) {
 
