@@ -17,6 +17,7 @@ class OsintController extends Controller
     public function xsearch_index_data(Request $request): JsonResponse
     {
 
+        Log::info('test', $request->all());
         $user = $request->user();
 
         if (!$user) {
