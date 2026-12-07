@@ -42,13 +42,13 @@ class AccountsController extends Controller
                 'agreed' => ['required', 'accepted'],
             ]);
 
-            $user = User::find(get_id($uuid, 'user'));
-            if ($user->id != $request->user()->id) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'You are not authorized to join this circle.',
-                ], 403);
-            }
+            $user = User::find($request->user()->id);
+            // if ($user->client_id !=   get_id($uuid, 'client')) {
+            //     return response()->json([
+            //         'success' => false,
+            //         'message' => 'You are not authorized to join this circle.',
+            //     ], 403);
+            // }
 
 
             foreach ($validated as $key => $value) {
