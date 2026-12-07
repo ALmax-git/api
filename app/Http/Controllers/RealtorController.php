@@ -357,7 +357,7 @@ class RealtorController extends Controller
                 ],
                 [
                     'is_staff'                                  => false,
-                    'staff_number'                              => uniqid(),
+                    'staff_number'                              =>  $request->input('equity_application.meta.jigawa_account') ?? uniqid(),
                     'enroll_by_id'                              => auth()->id(),
                     'is_beneficiary'                            => true,
                 ]
@@ -367,7 +367,7 @@ class RealtorController extends Controller
                 ['user_id' => $user->id],
                 [
                     'pfa_id' => $request->pfa_i ? get_id($request->pfa_id, 'client') : null,
-                    'pen' => $request->pen,
+                    'pen' => $request->input('equity_application.meta.pen'),
                     'sworn_date' => now(),
                 ]
             );

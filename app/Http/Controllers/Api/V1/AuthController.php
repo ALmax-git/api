@@ -77,6 +77,28 @@ class AuthController extends Controller
                 'client_id'     => $client->id
             ]
         );
+        //referral 
+        if (isset($request->ref) || isset($_GET['ref'])) {
+            $ref = $request->ref ?? $_GET['ref'];
+            // if ref start with @
+            if (str_starts_with($ref, '@')) {
+                $user->set_meta('referral', $ref);
+                $user->save();
+                // remove the @ from the ref find the target user and set the referrals
+                try {
+                    $_ref = substr($ref, 1);
+                    $target_user = User::find(get_id($_ref, 'user'))->first();
+                    $target_user->set_meta('referrals[]', [
+                        'code'   => '@123abc',
+                        'target' => '@456def',
+                        'date'   => now()->toISOString(),
+                        'source' => 'invitation',
+                    ]);
+                } catch (Exception $e) {
+                    Log::error('Referral user not found: ' . $e->getMessage());
+                }
+            }
+        }
         // return tap($user, function (User $user) {
         $this->createTeam($user);
         // });

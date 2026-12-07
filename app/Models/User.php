@@ -10,6 +10,7 @@ use App\Enums\DepartmentTypeStatus;
 use App\Enums\OrderStatus;
 use App\Enums\UserStatus;
 use App\Enums\WalletType;
+use App\Models\Concerns\HasMeta;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -25,9 +26,15 @@ use Laravel\Jetstream\HasProfilePhoto;
 use Laravel\Jetstream\HasTeams;
 use Laravel\Sanctum\HasApiTokens;
 
+use Illuminate\Database\Eloquent\Casts\Attribute;
+use Illuminate\Database\Eloquent\SoftDeletes;
+
 class User extends Authenticatable
 {
     use HasApiTokens;
+    use HasMeta;
+
+    use SoftDeletes;
 
     /** @use HasFactory<\Database\Factories\UserFactory> */
     use HasFactory;
@@ -138,6 +145,21 @@ class User extends Authenticatable
             'meta'                  => 'array',
             'status'                => UserStatus::class,
         ];
+    }
+
+
+    protected function invites(): Attribute
+    {
+        return Attribute::get(
+            fn() => collect($this->get_meta_value('invites', []))
+        );
+    }
+
+    protected function referrals(): Attribute
+    {
+        return Attribute::get(
+            fn() => collect($this->get_meta_value('referrals', []))
+        );
     }
 
     public function is_developer(string $app_namespace): bool

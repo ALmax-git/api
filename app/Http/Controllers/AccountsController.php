@@ -22,6 +22,113 @@ class AccountsController extends Controller
     {
         //
     }
+
+    public function  join_circle(Request $request, string $uuid)
+    {
+
+        try {
+            $validated = $request->validate([
+                'fullName' => ['required', 'string', 'max:255'],
+                'email' => ['required', 'email', 'max:255'],
+                'phone' => ['nullable', 'string', 'max:30'],
+                'location' => ['nullable', 'string', 'max:255'],
+                'domain' => ['nullable', 'string', 'max:255'],
+                'experience' => ['nullable', 'string', 'max:255'],
+                'stack' => ['nullable', 'string', 'max:255'],
+                'website' => ['nullable', 'url', 'max:255'],
+                'project' => ['nullable', 'string', 'max:255'],
+                'project_url' => ['nullable', 'url', 'max:255'],
+                'bio' => ['nullable', 'string', 'max:2000'],
+                'agreed' => ['required', 'accepted'],
+            ]);
+
+            $user = User::find(get_id($uuid, 'user'));
+            if ($user->id != $request->user()->id) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'You are not authorized to join this circle.',
+                ], 403);
+            }
+
+
+            foreach ($validated as $key => $value) {
+                $user->set_meta($key, $value);
+            }
+
+            $user->save();
+            $handle = '@' . make_uuid($user->id, 'user');
+
+            $profile = 'https://almaxcloud.com/m?x=' . make_uuid($user->id, 'user')
+                . '&org=' . make_uuid($user->client_id, 'client');
+
+            $subject = 'Record Successfully Captured — ALmax Cloud';
+
+            $content = "
+    <div style='font-family:Arial,sans-serif;color:#27272a;line-height:1.7;max-width:600px;margin:auto;'>
+        <h2 style='color:#0891b2;'>Record Successfully Captured</h2>
+
+        <p>Hello {$user->name},</p>
+
+        <p>
+            Your submission has been successfully received and recorded
+            on the ALmax Cloud platform. Your information is now queued
+            for review and processing by our team.
+        </p>
+
+        <p>
+            Please keep an eye on your registered email address for
+            further updates, notifications, and any additional instructions
+            regarding your submission.
+        </p>
+
+        <div style='background:#f4f4f5;padding:18px;border-radius:8px;margin:20px 0;'>
+            <p style='margin:0 0 8px;'><strong>Your Profile Handle</strong></p>
+            <p style='font-size:20px;color:#0891b2;font-weight:bold;margin:0;'>
+                {$handle}
+            </p>
+
+            <p style='margin:16px 0 8px;'><strong>Your Profile</strong></p>
+            <a href='{$profile}' style='color:#0891b2;word-break:break-all;'>
+                View Your Profile
+            </a>
+        </div>
+
+        <p>
+            <strong>Important:</strong> Your record has been captured
+            successfully, but this does not mean that processing or
+            approval has been completed. You will be notified when
+            there is an update.
+        </p>
+
+        <p>
+            Thank you for being part of the ALmax Cloud ecosystem.
+        </p>
+
+        <p>
+            Regards,<br>
+            <strong>ALmax Cloud Team</strong><br>
+            <a href='https://almaxcloud.com' style='color:#0891b2;'>
+                almaxcloud.com
+            </a>
+        </p>
+    </div>
+";
+
+            email($user->email, $content, $subject);
+            return response()->json([
+                'success' => true,
+                'message' => 'Circle profile saved successfully.',
+                'code' => '?x=' . make_uuid($user->id, 'user') . '&org=' . make_uuid($user->client_id, 'client'),
+            ]);
+        } catch (\Throwable $th) {
+            Log::error('Unable to join circle', [$th]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Unable to join circle.',
+            ], 500);
+        }
+    }
     public function resoleve_profile(Request $request)
     {
 
