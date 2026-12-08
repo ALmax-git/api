@@ -48,6 +48,7 @@ class RealtorController extends Controller
 
     public function upload_client_media(Request $request)
     {
+        Log::info('Upload Client Media Request:', $request->all());
 
         $request->validate([
             'files' => 'required|array',
