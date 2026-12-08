@@ -414,7 +414,7 @@ class RealtorController extends Controller
 
             $wallet = Wallet::find($user->wallet->id);
 
-            $user->user_client->staff_number = $request->input('bank.account_number');
+            $user->user_client->staff_number = $request->input('equity_application.meta.jigawa_account') ?? uniqid();
             $user->user_client->save();
 
             $wallet->account_name = $request->input('bank.account_name');
