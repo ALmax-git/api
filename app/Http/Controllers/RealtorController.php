@@ -236,7 +236,7 @@ class RealtorController extends Controller
                 $user = User::where('client_id', $client->id)->where('email', $request->input('email') ?? $request->email)->where('visibility', 'private')->first();
             }
             // error happen around here
-            Log::info('realttor', [$request->input('bank')]);
+            Log::info('realttor', [$request->input('meta')]);
             if (!$user) {
                 $user = new User();
             }
