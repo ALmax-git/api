@@ -52,6 +52,7 @@ class RealtorController extends Controller
         $request->validate([
             'files' => 'required|array',
             'files.*' => 'required|image|max:6024',
+            'file_type' => 'required|string|in:nin,profile_picture,sign,other',
             'payload' => 'required|email'
         ]);
         if (!$request->hasFile('files')) {
@@ -80,6 +81,8 @@ class RealtorController extends Controller
                 throw new \Exception('Business folder not found for client owner ID: ' . $client->owner->id);
             }
 
+            $_file_type = $request->file_type;
+
             $base = 'https://api.almaxcloud.com';
             $equity_application = EquityApplication::where('user_id', $user->id)->first();
             if (!$equity_application) {
@@ -90,7 +93,7 @@ class RealtorController extends Controller
             }
             foreach ($request->file('files') as $file) {
 
-                DB::transaction(function () use ($file, $user, $equity_application, $client, $folder_id, $base) {
+                DB::transaction(function () use ($file, $_file_type, $user, $equity_application, $client, $folder_id, $base) {
 
                     // 🔒 Lock client row for safe quota update
                     $lockedClient = Client::where('id', $client->id)->lockForUpdate()->first();
@@ -166,6 +169,15 @@ class RealtorController extends Controller
                     $equity_application->save();
                     // 📊 Increment immediately
                     $lockedClient->increment('used_disk_size', $finalSize);
+
+                    if ($_file_type == 'profile_picture') {
+                        $user->profile_photo_path = $full_path;
+                        $user->save();
+                    }
+                    if ($_file_type == 'sign') {
+                        $user->signature_id = $fileSystemItem->id;
+                        $user->save();
+                    }
                 });
             }
             if (($request->input('redirect_url'))) {

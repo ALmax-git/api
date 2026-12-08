@@ -63,8 +63,7 @@ class AccountsController extends Controller
 
             $subject = 'Record Successfully Captured — ALmax Cloud';
 
-            $content = "
-    <div style='font-family:Arial,sans-serif;color:#27272a;line-height:1.7;max-width:600px;margin:auto;'>
+            $content = " 
         <h2 style='color:#0891b2;'>Record Successfully Captured</h2>
 
         <p>Hello {$user->name},</p>
@@ -110,8 +109,7 @@ class AccountsController extends Controller
             <a href='https://almaxcloud.com' style='color:#0891b2;'>
                 almaxcloud.com
             </a>
-        </p>
-    </div>
+        </p> 
 ";
 
             email($user->email, $content, $subject);
