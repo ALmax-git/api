@@ -262,12 +262,11 @@ class RealtorController extends Controller
             $user->state_id = $request->input('state_id');
             $user->city_id = $request->input('city_id');
             $user->bio = $request->input('bio');
-            $user->profile_photo_path = $request->input('profile_photo_path');
             $user->client_id = $client->id;
             $user->language = $request->input('language');
             $user->visibility = 'private'; // Set visibility to private for Realtor users
             $user->gender = $request->input('gender');
-            $user->address = $request->input('address');
+            $user->address = $request->input('address') ?? $request->input('residential_address');
             $user->date_of_birth = $request->input('date_of_birth');
             $user->status = UserStatus::UNDER_REVIEW->value;
             $user->data_of_employement = $request->input('data_of_employement');
