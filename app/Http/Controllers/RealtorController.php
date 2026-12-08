@@ -369,7 +369,7 @@ class RealtorController extends Controller
                 ],
                 [
                     'is_staff'                                  => false,
-                    'staff_number'                              =>  $request->input('equity_application.meta.jigawa_account') ?? uniqid(),
+                    'staff_number'                              =>  $request->input('meta.jigawa_account') ?? uniqid(),
                     'enroll_by_id'                              => auth()->id(),
                     'is_beneficiary'                            => true,
                 ]
@@ -379,7 +379,7 @@ class RealtorController extends Controller
                 ['user_id' => $user->id],
                 [
                     'pfa_id' => $request->pfa_i ? get_id($request->pfa_id, 'client') : null,
-                    'pen' => $request->input('equity_application.meta.pen'),
+                    'pen' => $request->input('meta.pen'),
                     'sworn_date' => now(),
                 ]
             );
@@ -406,8 +406,8 @@ class RealtorController extends Controller
             $meta['loan_repayment_period']      = $request->input('equity_application.meta.loan_repayment_period');
             $meta['monthly_salary_or_income'] = $request->input('equity_application.meta.monthly_salary_or_income');
             $meta['source_of_loan_repayment'] = $request->input('equity_application.meta.source_of_loan_repayment');
-            $meta['account_opening_date'] = $request->input('equity_application.meta.account_opening_date');
-            $meta['jigawa_account'] = $request->input('equity_application.meta.jigawa_account');
+            $meta['account_opening_date'] = $request->input('meta.account_opening_date');
+            $meta['jigawa_account'] = $request->input('meta.jigawa_account');
             $meta['bank_name'] = $request->input('bank.bank_name');
 
             $equity_application->meta = $meta;
