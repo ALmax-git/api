@@ -76,7 +76,7 @@ class LicenseController extends Controller
                 ->post('https://api.paystack.co/transaction/initialize', [
                     'email' => $email,
                     'amount' => $amountInKobo,
-                    'reference' => $txContract->tx_ref,
+                    'reference' => $tx_ref,
                     'callback_url' => $callbackUrl,
                     'metadata' => [
                         'tx_ref' => $tx_ref,
