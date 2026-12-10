@@ -233,10 +233,6 @@ class ApplicationController extends Controller
         $subject = "Activate Your {$namespace} License ({$tx})";
 
         $content = <<<HTML
-                        <div style="font-family:Arial,sans-serif; color:#334155; line-height:1.7; max-width:600px; margin:auto;">
-
-                            <h2 style="color:#0891b2;">Thank you for choosing Core-X!</h2>
-
                             <p>Hello {$user->name},</p>
 
                             <p>
@@ -245,16 +241,12 @@ class ApplicationController extends Controller
                                 your business journey.
                             </p>
 
-                            <p>Your transaction has been successfully received. Below are your subscription details:</p>
-
                             <p>
                                 <strong>Transaction ID:</strong> {$tx}<br>
                                 <strong>Namespace:</strong> {$namespace}<br>
                                 <strong>Billing Cycle:</strong> {$billingCycle}<br>
                                 <strong>Total Amount:</strong> {$totalAmount}
                             </p>
-
-                            <h3 style="color:#0f172a;">Subscription Capabilities</h3>
 
                             <h3 style="color:#0f172a;">Get License Key</h3> 
 

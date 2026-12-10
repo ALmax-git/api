@@ -34,5 +34,8 @@ return [
             'channel' => env('SLACK_BOT_USER_DEFAULT_CHANNEL'),
         ],
     ],
+    'paystack' => [
+        'secret_key' => env('PAYSTACK_SECRET_KEY'),
+    ]
 
 ];

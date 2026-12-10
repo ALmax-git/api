@@ -8,80 +8,101 @@ use App\Models\Contract;
 use App\Models\Order;
 use App\Models\TxContract;
 use App\Models\XApp;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\DB;
 
 class LicenseController extends Controller
 {
 
-    public function buy_license(Request $request, string $uuid, string $namespace, string $license_type, string $currency = 'NGN')
+    public function redirectToPaystack(Request $request, string $tx)
     {
+        $txContract = TxContract::where('tx_ref', $tx)->first();
 
-        $user = $request->user();
-
-        if (!$user) {
+        if (! $txContract) {
             return response()->json([
                 'success' => false,
-                'message' => 'User not authenticated.',
-            ], 401);
-        }
-        $client = Client::find(get_id($uuid, 'client'));
-        if (!$client) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Store not found.' . $uuid
-
+                'message' => 'License transaction reference not found.',
             ], 404);
         }
 
+        $user = $request->user() ?? $txContract->initiator;
+        $email = $user?->email;
 
-        $xapp = XApp::where('name', $namespace)->first();
-
-        if (!$xapp) {
+        if (! $email) {
             return response()->json([
                 'success' => false,
-                'message' => 'Invalid namespace.',
-                'data' => ['xnamespace' => $namespace],
-            ], 419);
+                'message' => 'Customer email is required for Paystack checkout.',
+            ], 422);
         }
 
-        $tx = generate_tx_ref();
-        $user_id = make_uuid($user->id, 'user');
-        $client_id = make_uuid($client->id, 'client');
-        $message = "License purchase initiated by {$user->name} (@{$user_id}), client: {$client->name} (~{$client_id}), namespace: {$namespace}, license type: {$license_type}";
+        // Paystack expects amount in kobo (NGN * 100)
+        $amountInKobo = (int) round(((float) $txContract->amount) * 100);
 
+        if ($amountInKobo <= 0) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid contract amount for checkout.',
+            ], 422);
+        }
 
+        $callbackUrl = url("/api/v1/paystack/callback/{$tx}");
+        $secretKey = config('services.paystack.secret_key');
 
-        DB::beginTransaction();
         try {
-            $contract = new Contract();
-
-            // $contract                   = new TxContract();
-            // $contract->tx_ref           = $tx;
-            // $contract->_tx_ref          = null;
-            // $contract->model            = 'xapp';
-            // $contract->model_id         = $xapp->id;
-            // $contract->wallet_id        = $client->wallet->id;
-            // $contract->_wallet_id       = Client::find(1)->wallet->id; // System wallet
-            // $contract->asset_id         = Asset::where('code', $currency)->first()->id;
-            // $contract->initiator_id     = $user->id;
-            // $contract->counterparty_id  = $xapp->developer->user->id;
-            // $contract->hash             = ;
-            // $contract->amount = null;
-            // $contract->description = null;
-            // $contract->contract_type = null;
-            // $contract->status = null;
-            // $contract->deal_end_at = null;
-            // $contract->on_deal_auto_end = null;
-            // $contract->final_action = null;
-            // $contract->requires_verification = null;
-            // $contract->system_signature = null;
-            // $contract->conditions = null;
-            // $contract->verified = null;
-            // $contract->events_log = null;
-            // $contract->save();
-        } catch (\Throwable $th) {
-            //throw $th;
+            $response = Http::withToken($secretKey)
+                ->acceptJson()
+                ->post('https://api.paystack.co/transaction/initialize', [
+                    'email' => $email,
+                    'amount' => $amountInKobo,
+                    'reference' => $txContract->tx_ref,
+                    'callback_url' => $callbackUrl,
+                    'metadata' => [
+                        'tx_ref' => $txContract->tx_ref,
+                        'tx_contract_id' => $txContract->id,
+                        'user_id' => $user?->id,
+                        'callback_url' => $callbackUrl,
+                    ],
+                ]);
+        } catch (ConnectionException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unable to reach Paystack checkout service.',
+            ], 502);
         }
+
+        $body = $response->json();
+
+        if (! $response->successful() || empty($body['status']) || empty($body['data']['authorization_url'])) {
+            return response()->json([
+                'success' => false,
+                'message' => $body['message'] ?? 'Failed to initialize Paystack checkout.',
+            ], 422);
+        }
+
+        $checkoutUrl = $body['data']['authorization_url'];
+
+        // Persist initialization event in events_log
+        $events = $txContract->events_log ?? [];
+        $events[] = [
+            'event' => 'paystack_checkout_initialized',
+            'tx_ref' => $txContract->tx_ref,
+            'callback_url' => $callbackUrl,
+            'timestamp' => now()->toIso8601String(),
+        ];
+        $txContract->update(['events_log' => $events]);
+
+        if ($request->has('no_redirect')) {
+            return response()->json([
+                'success' => true,
+                'tx_ref' => $txContract->tx_ref,
+                'callback_url' => $callbackUrl,
+                'authorization_url' => $checkoutUrl,
+                'url' => $checkoutUrl,
+            ]);
+        }
+
+        return redirect()->away($checkoutUrl);
     }
 }

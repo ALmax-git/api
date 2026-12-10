@@ -9,6 +9,7 @@ use App\Http\Controllers\BotNetController;
 use App\Http\Controllers\ContractController;
 use App\Http\Controllers\FileSystemController;
 use App\Http\Controllers\FundController;
+use App\Http\Controllers\LicenseController;
 use App\Http\Controllers\OsintController;
 use App\Http\Controllers\PaystackCallbackController;
 use App\Http\Controllers\ProductController;
@@ -20,6 +21,7 @@ use App\Models\User;
 use Livewire\Attributes\Reactive;
 
 Route::prefix('v1/')->group(function () {
+    Route::get('/license/activate/{tx}', [LicenseController::class, 'redirectToPaystack'])->name('license.activate');
 
     Route::get('applications/{namespace}/service', [ApplicationController::class, 'services']);
 
