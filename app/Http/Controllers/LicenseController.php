@@ -21,10 +21,12 @@ class LicenseController extends Controller
 
     public function redirectToPaystack(Request $request, string $tx)
     {
+        DB::beginTransaction();
         $transction = Transaction::where('tx_ref', $tx)->first();
         $txContract = TxContract::where('tx_ref', $transction->id)->first();
 
         if (! $txContract) {
+            DB::rollBack();
             return response()->json([
                 'success' => false,
                 'message' => 'License transaction reference not found.',
@@ -35,6 +37,7 @@ class LicenseController extends Controller
         $email = $user?->email;
 
         if (! $email) {
+            DB::rollBack();
             return response()->json([
                 'success' => false,
                 'message' => 'Customer email is required for Paystack checkout.',
@@ -45,6 +48,7 @@ class LicenseController extends Controller
         $amountInKobo = (int) round(((float) $txContract->amount) * 100);
 
         if ($amountInKobo <= 0) {
+            DB::rollBack();
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid contract amount for checkout.',
@@ -70,6 +74,7 @@ class LicenseController extends Controller
                     ],
                 ]);
         } catch (ConnectionException $e) {
+            DB::rollBack();
             return response()->json([
                 'success' => false,
                 'message' => 'Unable to reach Paystack checkout service.',
@@ -79,6 +84,7 @@ class LicenseController extends Controller
         $body = $response->json();
 
         if (! $response->successful() || empty($body['status']) || empty($body['data']['authorization_url'])) {
+            DB::rollBack();
             return response()->json([
                 'success' => false,
                 'message' => $body['message'] ?? 'Failed to initialize Paystack checkout.',
@@ -97,14 +103,14 @@ class LicenseController extends Controller
         ];
 
         $transction->wallet->history()->create([
-            'amount'      => $request->amount,
+            'amount'      => $transction->amount,
             'tx_ref'      => $transction->tx_ref,
             'status'      => TransactionStatus::PENDING->value,
             'type'        => TransactionType::DEPOSIT->value,
             'description' => "Funding wallet",
         ]);
         $txContract->update(['events_log' => $events]);
-
+        DB::commit();
         if ($request->has('no_redirect')) {
             return response()->json([
                 'success' => true,
