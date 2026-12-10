@@ -27,6 +27,16 @@ use Illuminate\Support\Facades\Log;
 class LicenseController extends Controller
 {
 
+    public function activate_license(Request $request, string $license_key)
+    {
+        $license =  License::where('key', $license_key)->first();
+        $user = $license->owner;
+        if (!$license || $license?->activated_at) {
+            return redirect('/');
+        }
+
+        return view('licenses_activate', compact('license', 'user'));
+    }
     public function pay_license_activation_with_paystack(Request $request, string $tx)
     {
         $transction = Transaction::where('tx_ref', $tx)->first();
@@ -463,6 +473,7 @@ class LicenseController extends Controller
                         <div class='badge'>Success</div>
                         <h1>License activated successfully</h1>
                         <p>Your License is now active and ready to use.</p>
+                        <a href='https://api.almaxcloud.com/api/v1/license/actication/{$license->key}'> Click here to Continue</a>
                     </div>
                 </body>
                 </html>",
