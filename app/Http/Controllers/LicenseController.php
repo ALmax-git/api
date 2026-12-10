@@ -22,7 +22,7 @@ class LicenseController extends Controller
     public function redirectToPaystack(Request $request, string $tx)
     {
         $transction = Transaction::where('tx_ref', $tx)->first();
-        $txContract = TxContract::whrer('tx_ref', $transction->id)->first();
+        $txContract = TxContract::where('tx_ref', $transction->id)->first();
 
         if (! $txContract) {
             return response()->json([
