@@ -190,7 +190,7 @@ class ApplicationController extends Controller
             // 4. Create TxContract record
             $txContract = TxContract::create([
                 'tx_ref' => $transaction->id,
-                '_tx_ref' => 'await',
+                '_tx_ref' => null,
                 'model' => Contract::class,
                 'model_id' => $contract->id,
                 'wallet_id' => $walletId,
