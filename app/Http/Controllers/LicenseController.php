@@ -226,20 +226,11 @@ class LicenseController extends Controller
                     $this->credit_wallet($wallet, $paidAmount, $currencySign, $_wallet, 0.0);
 
                     // Update or record history entry tied to $tx
-                    if ($historyRecord) {
-                        $historyRecord->update([
-                            'status' => 'success',
-                            'description' => ($historyRecord->description ?? "Activation {$tx}") . " [Paystack Ref: {$paystackRef}]",
-                        ]);
-                    } else {
-                        $_wallet->history()->create([
-                            'amount' => $paidAmount,
-                            'tx_ref' => $tx,
-                            'status' => 'success',
-                            'type' => 'deposit',
-                            'description' => "Paystack verified credit for contract {$tx} (Ref: {$paystackRef})",
-                        ]);
-                    }
+                    // if ($historyRecord) {
+                    $his = $historyRecord->update([
+                        'status' => 'success',
+                        'description' => ($historyRecord->description ?? "Activation {$tx}") . " [Paystack Ref: {$paystackRef}]",
+                    ]);
 
                     // 5. Update TxContract status with $tx
                     $conditions['original_tx_ref'] = $tx;
@@ -258,7 +249,7 @@ class LicenseController extends Controller
                     ];
 
                     $contractTx->update([
-                        '_tx_ref' => $paystackRef,
+                        '_tx_ref' => $his->id ?? null,
                         'status' => TxContractStatus::SUCCESS->value ?? 'success',
                         'verified' => true,
                         'conditions' => $conditions,
