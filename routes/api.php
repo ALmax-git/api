@@ -22,7 +22,7 @@ use Livewire\Attributes\Reactive;
 Route::prefix('v1/')->group(function () {
 
     Route::get('applications/{namespace}/service', [ApplicationController::class, 'services']);
-    Route::get('applications/{namespace}/activation', [ApplicationController::class, 'activation']);
+    Route::post('applications/{namespace}/activation', [ApplicationController::class, 'activation']);
 
     Route::post('/contract/new', [ContractController::class, 'store']);
     Route::post('/contract/promise', [ContractController::class, 'promise']);
