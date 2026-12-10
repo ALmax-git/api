@@ -79,7 +79,7 @@ class LicenseController extends Controller
                     'reference' => $txContract->tx_ref,
                     'callback_url' => $callbackUrl,
                     'metadata' => [
-                        'tx_ref' => $$tx_ref,
+                        'tx_ref' => $tx_ref,
                         '_tx_ref' => $txContract->tx_ref,
                         'tx_contract_id' => $txContract->id,
                         'user_id' => $user?->id,
