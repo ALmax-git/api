@@ -32,6 +32,7 @@ class LicenseController extends Controller
         $license =  License::where('key', $license_key)->first();
         $user = $license->owner;
         if (!$license || $license?->activated_at != null) {
+            dd($license);
             return redirect('/');
         }
 
