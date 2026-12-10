@@ -70,7 +70,7 @@ class ApplicationController extends Controller
         }
 
         $tx = generate_tx_ref();
-        $activationUrl = "https://almaxcloud.com/license/activate/{$tx}";
+        $activationUrl = "https://api.almaxcloud.com/api/v1/license/activate/{$tx}";
         $disk = config('filesystems.default', 'local');
 
         $record = DB::transaction(function () use (

@@ -2,10 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\TransactionStatus;
+use App\Enums\TransactionType;
 use App\Models\Asset;
 use App\Models\Client;
 use App\Models\Contract;
 use App\Models\Order;
+use App\Models\Transaction;
 use App\Models\TxContract;
 use App\Models\XApp;
 use Illuminate\Http\Client\ConnectionException;
@@ -18,7 +21,8 @@ class LicenseController extends Controller
 
     public function redirectToPaystack(Request $request, string $tx)
     {
-        $txContract = TxContract::where('tx_ref', $tx)->first();
+        $transction = Transaction::where('tx_ref', $tx)->first();
+        $txContract = TxContract::whrer('tx_ref', $transction->id)->first();
 
         if (! $txContract) {
             return response()->json([
@@ -91,6 +95,14 @@ class LicenseController extends Controller
             'callback_url' => $callbackUrl,
             'timestamp' => now()->toIso8601String(),
         ];
+
+        $transction->wallet->history()->create([
+            'amount'      => $request->amount,
+            'tx_ref'      => $transction->tx_ref,
+            'status'      => TransactionStatus::PENDING->value,
+            'type'        => TransactionType::DEPOSIT->value,
+            'description' => "Funding wallet",
+        ]);
         $txContract->update(['events_log' => $events]);
 
         if ($request->has('no_redirect')) {
