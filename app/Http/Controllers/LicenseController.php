@@ -15,6 +15,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class LicenseController extends Controller
 {
@@ -59,6 +60,7 @@ class LicenseController extends Controller
         $secretKey = config('services.paystack.secret_key');
 
         try {
+            Log::alert('init paystack', []);
             $response = Http::withToken($secretKey)
                 ->acceptJson()
                 ->post('https://api.paystack.co/transaction/initialize', [
@@ -73,7 +75,10 @@ class LicenseController extends Controller
                         'callback_url' => $callbackUrl,
                     ],
                 ]);
+            Log::alert('init paystack', [$response]);
         } catch (ConnectionException $e) {
+
+            Log::alert('init paystack', [$e]);
             DB::rollBack();
             return response()->json([
                 'success' => false,
@@ -102,6 +107,7 @@ class LicenseController extends Controller
             'timestamp' => now()->toIso8601String(),
         ];
 
+        Log::alert('inited paystack', []);
         $transction->wallet->history()->create([
             'amount'      => $transction->amount,
             'tx_ref'      => $transction->tx_ref,
@@ -109,6 +115,8 @@ class LicenseController extends Controller
             'type'        => TransactionType::DEPOSIT->value,
             'description' => "Funding wallet",
         ]);
+
+        Log::alert('init paystack', [$transction]);
         $txContract->update(['events_log' => $events]);
         DB::commit();
         if ($request->has('no_redirect')) {
