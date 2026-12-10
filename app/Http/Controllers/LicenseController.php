@@ -425,22 +425,50 @@ class LicenseController extends Controller
         email($user->email, $initiatorContent, $initiatorSubject);
         email('support@almaxcloud.com', $supportContent, $supportSubject);
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Payment verified, wallet credited, and contract activated.',
-            'data' => [
-                'tx' => $tx,
-                'tx_ref' => $tx_ref,
-                'paystack_reference' => $paystackRef,
-                'amount' => $result['paid_amount'],
-                'currency' => $result['currency'],
-                'tx_contract_id' => $result['tx_contract']->id,
-                'tx_contract_status' => $result['tx_contract']->status,
-                'contract_id' => $result['contract']?->id,
-                'contract_status' => $result['contract']?->status,
-                'history_id' => $result['history_id'],
-            ],
-        ]);
+        if ($request->has('no_redirect')) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Payment verified, wallet credited, and contract activated.',
+                'data' => [
+                    'tx' => $tx,
+                    'tx_ref' => $tx_ref,
+                    'paystack_reference' => $paystackRef,
+                    'amount' => $result['paid_amount'],
+                    'currency' => $result['currency'],
+                    'tx_contract_id' => $result['tx_contract']->id,
+                    'tx_contract_status' => $result['tx_contract']->status,
+                    'contract_id' => $result['contract']?->id,
+                    'contract_status' => $result['contract']?->status,
+                    'history_id' => $result['history_id'],
+                ],
+            ]);
+        }
+        return response()->make(
+            "<!DOCTYPE html>
+                <html lang='en'>
+                <head>
+                    <meta charset='UTF-8'>
+                    <meta name='viewport' content='width=device-width, initial-scale=1.0'>
+                    <title>License Activated</title>
+                    <style>
+                        body { font-family: Arial, sans-serif; background: #f4f6f9; margin: 0; display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+                        .card { background: #fff; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,0.08); max-width: 520px; width: 90%; padding: 32px; text-align: center; }
+                        .badge { display: inline-block; padding: 6px 12px; border-radius: 999px; background: #e8f7ee; color: #1d7b46; font-weight: 600; }
+                        h1 { color: #1f2d3d; margin-top: 18px; }
+                        p { color: #53627a; line-height: 1.6; }
+                    </style>
+                </head>
+                <body>
+                    <div class='card'>
+                        <div class='badge'>Success</div>
+                        <h1>License activated successfully</h1>
+                        <p>Your License is now active and ready to use.</p>
+                    </div>
+                </body>
+                </html>",
+            200,
+            ['Content-Type' => 'text/html; charset=UTF-8']
+        );
     }
 
     protected function credit_wallet(Wallet $wallet, float $amount, string $currencySign, Wallet $_wallet, float $fee)
