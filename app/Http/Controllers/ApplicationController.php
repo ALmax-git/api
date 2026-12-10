@@ -2,13 +2,16 @@
 
 namespace App\Http\Controllers;
 
+use App\Enums\TransactionStatus;
 use App\Enums\TxContractFinalAction;
 use App\Enums\TxContractStatus;
 use App\Enums\TxContractType;
 use App\Models\Asset;
+use App\Models\Client;
 use App\Models\Contract;
 use App\Models\ContractFile;
 use App\Models\FileSystemItem;
+use App\Models\Transaction;
 use App\Models\TxContract;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -166,10 +169,32 @@ class ApplicationController extends Controller
                 'file_system_item_id' => $fileSystemItem->id,
                 'user_id' => $user->id,
             ]);
-
+            $meta = [
+                'kind' => 'license',
+                'tx_ref' => $tx,
+                'contract_id' => $contract->id,
+                'application_namespace' => $namespace,
+            ];
+            $transaction = Transaction::create(
+                [
+                    'wallet_id'     => $walletId,
+                    '_wallet_id'    => 1,
+                    'asset_id'      => 1,
+                    'amount'        => $totalAmount,
+                    'status'        => TransactionStatus::PENDING->value,
+                    'tx_ref'        => $tx,
+                    'hash'          => $this->make_hash([$totalAmount, Client::find(1)->wallet->address, $user->client?->wallet->address, $meta, now()]) . $tx,
+                    'description'   => [
+                        'kind' => 'license',
+                        'tx_ref' => $tx,
+                        'contract_id' => $contract->id,
+                        'application_namespace' => $namespace,
+                    ],
+                ]
+            );
             // 4. Create TxContract record
             $txContract = TxContract::create([
-                'tx_ref' => $tx,
+                'tx_ref' => $transaction->id,
                 '_tx_ref' => 'await',
                 'model' => Contract::class,
                 'model_id' => $contract->id,
@@ -283,6 +308,23 @@ class ApplicationController extends Controller
             ],
         ]);
     }
+
+    private function make_hash($payload): string
+    {
+
+        $filtered_data = array_intersect_key($payload, array_flip(['amount', 'address', '_address', 'mete', 'time']));
+
+        // Sort data to ensure consistent hash generation
+        ksort($filtered_data);
+
+        // Concatenate data into a string
+        $string_data = json_encode($filtered_data);
+
+        // Generate hash using HMAC with SHA-256
+        $secret_key = env('HASH_SECRET_KEY', '095_Xy_p8_005248');
+        return hash_hmac('sha256', $string_data, $secret_key);
+    }
+
     public function services(string $namespace)
     {
         abort_unless(
