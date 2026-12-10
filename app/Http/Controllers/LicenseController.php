@@ -22,12 +22,10 @@ class LicenseController extends Controller
 
     public function redirectToPaystack(Request $request, string $tx)
     {
-        DB::beginTransaction();
         $transction = Transaction::where('tx_ref', $tx)->first();
         $txContract = TxContract::where('tx_ref', $transction->id)->first();
 
         if (! $txContract) {
-            DB::rollBack();
             return response()->json([
                 'success' => false,
                 'message' => 'License transaction reference not found.',
@@ -38,7 +36,6 @@ class LicenseController extends Controller
         $email = $user?->email;
 
         if (! $email) {
-            DB::rollBack();
             return response()->json([
                 'success' => false,
                 'message' => 'Customer email is required for Paystack checkout.',
@@ -49,25 +46,24 @@ class LicenseController extends Controller
         $amountInKobo = (int) round(((float) $txContract->amount) * 100);
 
         if ($amountInKobo <= 0) {
-            DB::rollBack();
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid contract amount for checkout.',
             ], 422);
         }
 
-        $callbackUrl = url("/api/v1/paystack/callback/{$tx}");
-        $secretKey = config('services.paystack.secret_key');
         $tx_ref = generate_tx_ref();
+        $callbackUrl = "https://api.almaxcloud.com/api/v1/paystack/callback/{$tx}/{$tx_ref}";
+        $secretKey = config('services.paystack.secret_key');
         try {
             // Persist initialization event in events_log
             $events = $txContract->events_log ?? [];
             $events[] = [
-                'event' => 'paystack_checkout_initialized',
-                '_tx_ref' => $tx_ref,
-                'tx_ref' => $txContract->tx_ref,
-                'callback_url' => $callbackUrl,
-                'timestamp' => now()->toIso8601String(),
+                'event'         => 'paystack_checkout_initialized',
+                '_tx_ref'       => $tx_ref,
+                'tx_ref'        => $txContract->tx_ref,
+                'callback_url'  => $callbackUrl,
+                'timestamp'     => now()->toIso8601String(),
             ];
             $txContract->update(['events_log' => $events]);
             Log::alert('init paystack', []);
@@ -90,7 +86,6 @@ class LicenseController extends Controller
         } catch (ConnectionException $e) {
 
             Log::alert('init paystack', [$e]);
-            DB::rollBack();
             return response()->json([
                 'success' => false,
                 'message' => 'Unable to reach Paystack checkout service.',
@@ -100,7 +95,6 @@ class LicenseController extends Controller
         $body = $response->json();
 
         if (! $response->successful() || empty($body['status']) || empty($body['data']['authorization_url'])) {
-            DB::rollBack();
             return response()->json([
                 'success' => false,
                 'message' => $body['message'] ?? 'Failed to initialize Paystack checkout.',
@@ -120,7 +114,6 @@ class LicenseController extends Controller
         ]);
 
         Log::alert('init paystack', [$transction]);
-        DB::commit();
         if ($request->has('no_redirect')) {
             return response()->json([
                 'success' => true,
