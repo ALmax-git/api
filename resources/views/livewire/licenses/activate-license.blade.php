@@ -39,7 +39,7 @@
             @enderror
         </div>
 
-        <button class="w-full rounded-xl bg-cyan-600 py-3 font-semibold text-white hover:bg-cyan-700" wire:click="activate" wire:loading.attr="disabled">
+        <button class="w-full rounded-xl py-3 font-semibold text-white hover:bg-cyan-700" style="background-color: black;" wire:click="activate" wire:loading.attr="disabled">
             <span wire:loading.remove>Activate License</span>
             <span wire:loading>Activating...</span>
         </button>
