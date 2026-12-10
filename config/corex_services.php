@@ -17,7 +17,7 @@ return [
             'category' => 'sales',
             'categoryLabel' => 'Sales & Commerce',
             'tag' => 'Smart Retail Management',
-            'price' => ['monthly' => 2000, 'yearly' => 24000],
+            'price' => ['monthly' => 200, 'yearly' => 2400],
             'summary' => 'Manage in-store sales, process transactions and maintain complete visibility over your retail operations.',
             'highlights' => [
                 'In-Store Sales',
