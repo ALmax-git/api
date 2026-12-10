@@ -170,7 +170,7 @@ class ApplicationController extends Controller
             // 4. Create TxContract record
             $txContract = TxContract::create([
                 'tx_ref' => $tx,
-                '_tx_ref' => null,
+                '_tx_ref' => 'await',
                 'model' => Contract::class,
                 'model_id' => $contract->id,
                 'wallet_id' => $walletId,
@@ -181,10 +181,10 @@ class ApplicationController extends Controller
                 'hash' => hash('sha256', $tx . '|' . $contract->id . '|' . $totalAmount),
                 'amount' => $totalAmount,
                 'description' => "License activation for {$namespace} (Ref: {$tx})",
-                'contract_type' => TxContractType::ESCROW ?? TxContractType::cases()[0],
+                'contract_type' => TxContractType::SUBSCRIPTION ?? TxContractType::cases()[0],
                 'status' => TxContractStatus::PENDING ?? TxContractStatus::cases()[0],
                 'deal_end_at' => now()->addDays(7),
-                'on_deal_auto_end' => false,
+                'on_deal_auto_end' => 'rollback',
                 'final_action' => TxContractFinalAction::MANUAL ?? TxContractFinalAction::cases()[0],
                 'requires_verification' => true,
                 'system_signature' => hash('sha256', 'tx_contract|' . $tx . '|' . $fileSystemItem->id),
