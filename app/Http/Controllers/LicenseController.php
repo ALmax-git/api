@@ -223,7 +223,7 @@ class LicenseController extends Controller
 
                 if (! $alreadyVerified) {
                     // 4. Credit initiator wallet via credit_wallet()
-                    $this->credit_wallet($wallet, $paidAmount, $currencySign, $_wallet, 0.0);
+                    $this->credit_wallet($_wallet, $paidAmount, $currencySign, $wallet, 0.0);
 
                     // Update or record history entry tied to $tx
                     // if ($historyRecord) {
