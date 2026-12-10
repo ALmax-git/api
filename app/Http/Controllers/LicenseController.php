@@ -524,4 +524,25 @@ class LicenseController extends Controller
             }
         }
     }
+
+    protected function getOrCreateWalletAsset(Wallet $wallet, string $currencySign): WalletAsset
+    {
+        $walletAsset = $wallet->assets->firstWhere(function ($asset) use ($currencySign) {
+            return $asset->asset->code === $currencySign;
+        });
+
+        if (!$walletAsset) {
+            $asset       = Asset::where('code', $currencySign)->firstOrFail();
+            $walletAsset = $wallet->assets()->create([
+                'asset_id'        => $asset->id,
+                'balance'         => 0,
+                'address'         => generate_wallet_address($wallet->user->id ?? 1),
+                'locked_balance'  => 0,
+                'pending_balance' => 0,
+                'status'          => WalletAssetStatus::ACTIVE->value,
+            ]);
+        }
+
+        return $walletAsset;
+    }
 }
