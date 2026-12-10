@@ -24,7 +24,7 @@ class ApplicationController extends Controller
         if (! $user) {
             return response()->json([
                 'success' => false,
-                'message' => 'Unauthenticated user.',
+                'message' => 'Unauthenticated user...',
             ], 401);
         }
 
