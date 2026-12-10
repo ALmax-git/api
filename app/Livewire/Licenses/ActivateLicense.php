@@ -30,7 +30,7 @@ class ActivateLicense extends Component
         ]);
 
         $client = $this->license->owner->clients
-            ->whereKey($this->client_id)
+            ->where('id', $this->client_id)
             ->firstOrFail();
 
         DB::transaction(function () use ($client) {
