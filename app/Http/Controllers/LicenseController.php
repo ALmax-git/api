@@ -58,8 +58,18 @@ class LicenseController extends Controller
 
         $callbackUrl = url("/api/v1/paystack/callback/{$tx}");
         $secretKey = config('services.paystack.secret_key');
-
+        $tx_ref = generate_tx_ref();
         try {
+            // Persist initialization event in events_log
+            $events = $txContract->events_log ?? [];
+            $events[] = [
+                'event' => 'paystack_checkout_initialized',
+                '_tx_ref' => $tx_ref,
+                'tx_ref' => $txContract->tx_ref,
+                'callback_url' => $callbackUrl,
+                'timestamp' => now()->toIso8601String(),
+            ];
+            $txContract->update(['events_log' => $events]);
             Log::alert('init paystack', []);
             $response = Http::withToken($secretKey)
                 ->acceptJson()
@@ -69,7 +79,8 @@ class LicenseController extends Controller
                     'reference' => $txContract->tx_ref,
                     'callback_url' => $callbackUrl,
                     'metadata' => [
-                        'tx_ref' => $txContract->tx_ref,
+                        'tx_ref' => $$tx_ref,
+                        '_tx_ref' => $txContract->tx_ref,
                         'tx_contract_id' => $txContract->id,
                         'user_id' => $user?->id,
                         'callback_url' => $callbackUrl,
@@ -98,14 +109,6 @@ class LicenseController extends Controller
 
         $checkoutUrl = $body['data']['authorization_url'];
 
-        // Persist initialization event in events_log
-        $events = $txContract->events_log ?? [];
-        $events[] = [
-            'event' => 'paystack_checkout_initialized',
-            'tx_ref' => $txContract->tx_ref,
-            'callback_url' => $callbackUrl,
-            'timestamp' => now()->toIso8601String(),
-        ];
 
         Log::alert('inited paystack', []);
         $transction->wallet->history()->create([
@@ -117,7 +120,6 @@ class LicenseController extends Controller
         ]);
 
         Log::alert('init paystack', [$transction]);
-        $txContract->update(['events_log' => $events]);
         DB::commit();
         if ($request->has('no_redirect')) {
             return response()->json([
