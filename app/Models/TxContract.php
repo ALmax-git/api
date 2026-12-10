@@ -5,11 +5,13 @@ namespace App\Models;
 use App\Enums\TxContractType;
 use App\Enums\TxContractStatus;
 use App\Enums\TxContractFinalAction;
+use App\Models\Concerns\HasMeta;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 
 class TxContract extends Model
 {
+    use HasMeta;
     use HasFactory;
 
     protected $fillable = [
@@ -31,10 +33,10 @@ class TxContract extends Model
         'on_deal_auto_end',
         'final_action',
         'requires_verification',
+        'system_signature',
         'conditions',
         'verified',
         'events_log',
-        'system_signature',
     ];
 
     protected $casts = [

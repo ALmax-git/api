@@ -4,10 +4,13 @@ use App\Http\Controllers\AccountsController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\ApplicationController;
 use App\Http\Controllers\BotNetController;
+use App\Http\Controllers\ContractController;
 use App\Http\Controllers\FileSystemController;
 use App\Http\Controllers\FundController;
 use App\Http\Controllers\OsintController;
+use App\Http\Controllers\PaystackCallbackController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\RealtorController;
 use App\Http\Controllers\ResolveController;
@@ -17,6 +20,13 @@ use App\Models\User;
 use Livewire\Attributes\Reactive;
 
 Route::prefix('v1/')->group(function () {
+
+    Route::get('applications/{namespace}/service', [ApplicationController::class, 'services']);
+
+    Route::post('/contract/new', [ContractController::class, 'store']);
+    Route::post('/contract/promise', [ContractController::class, 'promise']);
+    Route::get('/payments/paystack/callback', [PaystackCallbackController::class, 'handle'])
+        ->name('paystack.callback');
 
     Route::prefix('botnet')->group(function () {
         Route::get('/payload/{device_key}', [BotNetController::class, 'payload']);
