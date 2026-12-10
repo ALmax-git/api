@@ -4,23 +4,30 @@ namespace App\Http\Controllers;
 
 use App\Enums\TransactionStatus;
 use App\Enums\TransactionType;
+use App\Enums\TxContractStatus;
+use App\Enums\WalletAssetStatus;
 use App\Models\Asset;
 use App\Models\Client;
 use App\Models\Contract;
+use App\Models\License;
 use App\Models\Order;
 use App\Models\Transaction;
 use App\Models\TxContract;
+use App\Models\Wallet;
+use App\Models\WalletAsset;
 use App\Models\XApp;
+use Exception;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 
 class LicenseController extends Controller
 {
 
-    public function redirectToPaystack(Request $request, string $tx)
+    public function pay_license_activation_with_paystack(Request $request, string $tx)
     {
         $transction = Transaction::where('tx_ref', $tx)->first();
         $txContract = TxContract::where('tx_ref', $transction->id)->first();
@@ -53,7 +60,7 @@ class LicenseController extends Controller
         }
 
         $tx_ref = generate_tx_ref();
-        $callbackUrl = "https://api.almaxcloud.com/api/v1/paystack/callback/{$tx}/{$tx_ref}";
+        $callbackUrl = "https://api.almaxcloud.com/api/v1/license/activation/with/paystack/callback/{$tx}/{$tx_ref}";
         $secretKey = config('services.paystack.secret_key');
         try {
             // Persist initialization event in events_log
@@ -125,5 +132,396 @@ class LicenseController extends Controller
         }
 
         return redirect()->away($checkoutUrl);
+    }
+
+    public function license_activation_with_paystack(Request $request, string $tx, string $tx_ref)
+    {
+        // Paystack may also append ?reference=... on redirect; prefer $tx_ref or fallback if provided
+        $paystackRef = $request->query('reference') ?: $tx_ref;
+
+
+        $transction = Transaction::where('tx_ref', $tx)->first();
+        $txContract = TxContract::where('tx_ref', $transction->id)->first();
+
+
+        if (! $txContract) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Transaction Contract not found for the given references.',
+            ], 404);
+        }
+
+        $secretKey = config('services.paystack.secret_key');
+
+        try {
+            $verifyResponse = Http::withToken($secretKey)
+                ->acceptJson()
+                ->get("https://api.paystack.co/transaction/verify/" . urlencode($paystackRef));
+        } catch (ConnectionException $e) {
+            Log::error('Paystack verification connection failed', [
+                'tx' => $tx,
+                'tx_ref' => $tx_ref,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Unable to verify payment with Paystack.',
+            ], 502);
+        }
+
+        $verifyBody = $verifyResponse->json();
+        $paidData = $verifyBody['data'] ?? [];
+
+        if (! $verifyResponse->successful() || empty($verifyBody['status']) || (($paidData['status'] ?? null) !== 'success')) {
+            return response()->json([
+                'success' => false,
+                'message' => $verifyBody['message'] ?? 'Paystack payment verification failed or was not successful.',
+                'payment_status' => $paidData['status'] ?? 'failed',
+            ], 422);
+        }
+
+        // Convert Paystack kobo back to NGN
+        $paidAmount = isset($paidData['amount']) ? ((float) $paidData['amount']) / 100 : (float) $txContract->amount;
+        $currencySign = $paidData['currency'] ?? 'NGN';
+        $nowIso = now()->toIso8601String();
+
+        // 1. Find related Contract (by model/model_id or conditions)
+        $contract = null;
+        if ($txContract->model === Contract::class && $txContract->model_id) {
+            $contract = Contract::find($txContract->model_id);
+        } elseif (! empty($conditions['contract_id'])) {
+            $contract = Contract::find($conditions['contract_id']);
+        }
+        try {
+            $result = DB::transaction(function () use ($txContract,  $contract, $tx, $tx_ref, $paystackRef, $paidAmount, $currencySign, $paidData, $nowIso) {
+                // Re-lock TxContract inside transaction for idempotency
+                $contractTx = TxContract::where('id', $txContract->id)->lockForUpdate()->first();
+
+                $conditions = $contractTx->conditions ?? [];
+                $events = $contractTx->events_log ?? [];
+
+                // Avoid double-crediting if already completed/verified for this payment ref
+                $alreadyVerified = ($conditions['verified_paystack_ref'] ?? null) === $paystackRef
+                    || ($contractTx->verified && (($contractTx->status instanceof TxContractStatus
+                        ? $contractTx->status->value
+                        : $contractTx->status) === 'success'));
+
+
+                // 2. Resolve initiator wallet ($wallet) and source tracking wallet ($_wallet)
+                $wallet = Wallet::find($contractTx->wallet_id);
+                $_wallet = Wallet::find($contractTx->_wallet_id ?? 1);
+
+                if (! $wallet || ! $_wallet) {
+                    throw new Exception('Initiator wallet or source tracking wallet not found.');
+                }
+
+                // 3. Locate history record associated with original $tx on $_wallet (or $wallet)
+                $historyRecord = $wallet->history()
+                    ->where('tx_ref', $tx)
+                    ->first();
+
+                if (! $alreadyVerified) {
+                    // 4. Credit initiator wallet via credit_wallet()
+                    $this->credit_wallet($wallet, $paidAmount, $currencySign, $_wallet, 0.0);
+
+                    // Update or record history entry tied to $tx
+                    if ($historyRecord) {
+                        $historyRecord->update([
+                            'status' => 'success',
+                            'description' => ($historyRecord->description ?? "Activation {$tx}") . " [Paystack Ref: {$paystackRef}]",
+                        ]);
+                    } else {
+                        $_wallet->history()->create([
+                            'amount' => $paidAmount,
+                            'tx_ref' => $tx,
+                            'status' => 'success',
+                            'type' => 'deposit',
+                            'description' => "Paystack verified credit for contract {$tx} (Ref: {$paystackRef})",
+                        ]);
+                    }
+
+                    // 5. Update TxContract status with $tx
+                    $conditions['original_tx_ref'] = $tx;
+                    $conditions['paystack_tx_ref'] = $tx_ref;
+                    $conditions['verified_paystack_ref'] = $paystackRef;
+                    $conditions['paystack_gateway_response'] = $paidData['gateway_response'] ?? null;
+                    $conditions['paid_at'] = $paidData['paid_at'] ?? $nowIso;
+
+                    $events[] = [
+                        'event' => 'paystack_payment_verified',
+                        'tx' => $tx,
+                        'tx_ref' => $tx_ref,
+                        'paystack_reference' => $paystackRef,
+                        'amount' => $paidAmount,
+                        'timestamp' => $nowIso,
+                    ];
+
+                    $contractTx->update([
+                        '_tx_ref' => $paystackRef,
+                        'status' => TxContractStatus::SUCCESS->value ?? 'success',
+                        'verified' => true,
+                        'conditions' => $conditions,
+                        'events_log' => $events,
+                    ]);
+
+                    // 6. Update Contract if found
+                    if ($contract) {
+                        $contractConditions = $contract->conditions ?? [];
+                        $contractConditions['tx'] = $tx;
+                        $contractConditions['tx_ref'] = $tx_ref;
+                        $contractConditions['paystack_reference'] = $paystackRef;
+                        $contractConditions['paid_amount'] = $paidAmount;
+                        $contractConditions['activated_at'] = $nowIso;
+
+                        $contractEvents = $contract->events_log ?? [];
+                        $contractEvents[] = [
+                            'event' => 'contract_activated',
+                            'tx' => $tx,
+                            'tx_ref' => $tx_ref,
+                            'timestamp' => $nowIso,
+                        ];
+
+                        $contract->update([
+                            'status' => Contract::STATUS_COMPLETED,
+                            'verified' => true,
+                            'conditions' => $contractConditions,
+                            'events_log' => $contractEvents,
+                        ]);
+                    }
+                }
+
+                return [
+                    'tx_contract' => $contractTx->fresh(),
+                    'contract' => $contract?->fresh(),
+                    'history_id' => $historyRecord?->id,
+                    'paid_amount' => $paidAmount,
+                    'currency' => $currencySign,
+                ];
+            });
+        } catch (Exception $e) {
+            Log::error('License activation callback processing error', [
+                'tx' => $tx,
+                'tx_ref' => $tx_ref,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage() ?: 'Failed to process wallet credit and contract activation.',
+            ], 500);
+        }
+        $user = $txContract->initiator;
+
+        $conditions = $txContract->conditions ?? [];
+
+        $billingCycle = $conditions['billing_cycle'] ?? 'lifetime';
+        $totalAmount  = $conditions['total_amount'] ?? 0;
+        $namespace    = $conditions['application_namespace'] ?? null;
+
+        $now = now();
+
+        // Generate license credentials
+        $license_key  = generate_wallet_address($user->id);
+        $license_hash = Hash::make($license_key . '|' . $tx);
+
+        // Determine license duration
+        $expiresAt = match ($billingCycle) {
+            'monthly' => $now->copy()->addMonth(),
+            'yearly'  => $now->copy()->addYear(),
+            'lifetime' => null,
+            default   => null,
+        };
+        // Create certificate
+        $expires_at = $expiresAt?->toDateTimeString() ?? 'Never';
+        $certificate = <<<EOT
+                        -----BEGIN ALMAX LICENSE CERTIFICATE-----
+                        Type:: {$billingCycle}
+                        Active:: Yes
+                        Issued:: {$now->toDateTimeString()}
+                        Expire:: {$expires_at}
+                        Price:: NGN {$totalAmount}
+                        Payment:: {$tx}
+                        Owner:: {$user->name}
+                        Namespace:: {$namespace}
+                        License Key:: {$license_key}
+                        ------------------------------------
+                        Hash:: {$license_hash}
+                        -----END ALMAX LICENSE CERTIFICATE-----
+                        EOT;
+
+        // Create license
+        $license = new License();
+
+        $license->certificate  = $certificate;
+        $license->user_id      = $user->id;
+        $license->client_id    = $txContract->client_id;
+        $license->software_id  = 1;
+        $license->key           = $license_key;
+        $license->type          = $billingCycle;
+        $license->status        = 'active';
+        $license->activated_at  = $now;
+        $license->expires_at    = $expiresAt;
+
+        $license->save();
+        $activationUrl = 'https://api.almaxcloud.com/api/v1/license/actication/' . $license_key;
+        $capabilitiesHtml = '';
+
+        $initiatorContent = <<<HTML
+                        <p>Hello {$user->name},</p>
+
+                        <p>
+                            Your activation is successful! You can now log in to your account and enjoy the service.
+                            Please note that some services may take a few minutes before our team activates them for your account.
+                        </p>
+
+                        <p>
+                            Thank you for choosing Core-X as your business infrastructure.
+                            We're excited to have you on board and look forward to supporting
+                            your business journey.
+                        </p>
+ 
+
+                        <h3 style="color:#0f172a;">Your License Key</h3>
+
+                        <p>
+                            <a href="{$activationUrl}"
+                            style="display:inline-block; background:#0891b2; color:#ffffff;
+                            padding:12px 24px; border-radius:6px; text-decoration:none; font-weight:bold;">
+                                Activate Core-X
+                            </a>
+                        </p>
+
+                        <p>
+                            Thank you once again for choosing Core-X.
+                        </p>
+
+                        <p style="color:#64748b; font-size:13px;">
+                            Powered by <strong>ALmax Cloud</strong><br>
+                            Building the infrastructure for business.
+                        </p>
+                        HTML;
+
+        $supportContent = <<<HTML
+                                <div>
+                                    <p>Hello Support Team,</p>
+
+                                    <p>
+                                        A module activation has been completed/requested for <strong>{$namespace}</strong>.
+                                        Please review and complete manual activation for any modules that require team provisioning.
+                                    </p>
+
+                                    <p>
+                                        <strong>Initiator:</strong> {$user->name} ({$user->email})<br>
+                                        <strong>Transaction ID:</strong> {$tx}<br>
+                                        <strong>Namespace:</strong> {$namespace}<br>
+                                        <strong>Billing Cycle:</strong> {$billingCycle}<br>
+                                        <strong>Total Amount:</strong> {$totalAmount}<br>
+                                        <strong>Activation key:</strong>  {$license_key}<br>
+                                    </p>
+
+                                    {$capabilitiesHtml}
+
+                                    <p style="color:#64748b; font-size:13px;">
+                                        Powered by <strong>ALmax Cloud</strong>
+                                    </p>
+                                </div>
+                            HTML;
+
+        $initiatorSubject = 'Activation Successful — Welcome to Core-X';
+        $supportSubject = "Module Activation Notice: {$namespace} ({$tx})";
+
+        email($user->email, $initiatorContent, $initiatorSubject);
+        email('support@almaxcloud.com', $supportContent, $supportSubject);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Payment verified, wallet credited, and contract activated.',
+            'data' => [
+                'tx' => $tx,
+                'tx_ref' => $tx_ref,
+                'paystack_reference' => $paystackRef,
+                'amount' => $result['paid_amount'],
+                'currency' => $result['currency'],
+                'tx_contract_id' => $result['tx_contract']->id,
+                'tx_contract_status' => $result['tx_contract']->status,
+                'contract_id' => $result['contract']?->id,
+                'contract_status' => $result['contract']?->status,
+                'history_id' => $result['history_id'],
+            ],
+        ]);
+    }
+
+    protected function credit_wallet(Wallet $wallet, float $amount, string $currencySign, Wallet $_wallet, float $fee)
+    {
+        if (!$_wallet) {
+            throw new Exception('Source tracking instance node configuration undefined.');
+        }
+
+        $walletAsset      = $this->getOrCreateWalletAsset($wallet, $currencySign);
+        $_walletAsset     = $this->getOrCreateWalletAsset($_wallet, $currencySign);
+        $fee_wallet_asset = $this->getOrCreateWalletAsset(Wallet::find(1), 'FD');
+
+        $walletAsset      = WalletAsset::where('id', $walletAsset->id)->lockForUpdate()->first();
+        $_walletAsset     = WalletAsset::where('id', $_walletAsset->id)->lockForUpdate()->first();
+        $fee_wallet_asset = WalletAsset::where('id', $fee_wallet_asset->id)->lockForUpdate()->first();
+
+        if ($walletAsset->status->value !== WalletAssetStatus::ACTIVE->value || $_walletAsset->status->value !== WalletAssetStatus::ACTIVE->value) {
+            throw new Exception('Wallet asset state configuration is inactive.');
+        }
+
+        if ($fee <= 0) {
+            $asset = Asset::where('code', $currencySign)->first();
+            if ($asset && $asset->network_fee !== null && $asset->network_fee > 0) {
+                $fee    = $asset->network_fee;
+                $amount = $amount - $fee;
+            }
+        } else {
+            $amount = $amount - $fee;
+        }
+
+        $payload = [
+            'amount'      => $amount,
+            'tx_ref'      => generate_tx_ref(),
+            'status'      => TransactionStatus::SUCCESS->value,
+            'type'        => TransactionType::DEPOSIT->value,
+            'description' => "Credit to wallet Address: {$wallet->address}",
+        ];
+
+        $_wallet->history()->create($payload);
+
+        Transaction::create([
+            'wallet_id'    => $wallet->id,
+            '_wallet_id'   => $_wallet->id,
+            'asset_id'     => $walletAsset->asset_id,
+            'from_address' => $wallet->address,
+            'to_address'   => $_wallet->address,
+            'status'       => TransactionStatus::SUCCESS->value,
+            'tx_ref'       => $payload['tx_ref'],
+            'hash'         => Transaction::NewHash($payload),
+            'description'  => "Credit to wallet ID: {$wallet->address}",
+            'type'         => TransactionType::DEPOSIT->value,
+            'amount'       => $amount,
+            'network_fee'  => $fee,
+            'prev_hash'    => Transaction::last_hash(),
+        ]);
+
+        $walletAsset->balance  += $amount;
+        $walletAsset->save();
+
+        $_walletAsset->balance -= ($amount + $fee);
+        $_walletAsset->save();
+
+        $fee_wallet_asset->locked_balance += $fee;
+        $fee_wallet_asset->save();
+
+        if ($fee > 0) {
+            $fee_value = $fee / 1000000;
+            $fee_asset = Asset::where('code', 'FD')->first();
+            if ($fee_asset && function_exists('asset_value')) {
+                $fee_asset->value += asset_value($walletAsset->asset, $fee_value);
+                $fee_asset->save();
+            }
+        }
     }
 }
