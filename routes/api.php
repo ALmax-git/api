@@ -22,7 +22,7 @@ use Livewire\Attributes\Reactive;
 
 Route::prefix('v1/')->group(function () {
     Route::get('/license/activate/{tx}', [LicenseController::class, 'pay_license_activation_with_paystack'])->name('license.activate');
-    Route::get('/license/activation/with/paystack/callback/{tx}/{tx_ref}', [LicenseController::class, 'license_activation_with_paystack'])->name('license.activate');
+    Route::get('/license/activation/with/paystack/callback/{tx}/{tx_ref}', [LicenseController::class, 'license_activation_with_paystack'])->name('license.activation');
 
     Route::get('applications/{namespace}/service', [ApplicationController::class, 'services']);
 
