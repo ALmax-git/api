@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Livewire;
+namespace App\Livewire\Licenses;
 
 use App\Models\License;
 use Illuminate\Support\Facades\DB;
