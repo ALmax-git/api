@@ -255,9 +255,8 @@ class ApplicationController extends Controller
                             </p>
 
                             <h3 style="color:#0f172a;">Subscription Capabilities</h3>
-                            {$capabilities}
 
-                            <h3 style="color:#0f172a;">Your License Key</h3> 
+                            <h3 style="color:#0f172a;">Get License Key</h3> 
 
                             <p>
                                 <a href="{$activationUrl}"
@@ -265,12 +264,7 @@ class ApplicationController extends Controller
                                 padding:12px 24px; border-radius:6px; text-decoration:none; font-weight:bold;">
                                     Activate Core-X
                                 </a>
-                            </p>
-
-                            <p>
-                                Keep your license key safe. You may need it for future license verification.
-                            </p>
-
+                            </p> 
                             <p>
                                 Thank you once again for choosing Core-X.
                             </p>
