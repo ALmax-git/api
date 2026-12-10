@@ -22,7 +22,6 @@ use Livewire\Attributes\Reactive;
 Route::prefix('v1/')->group(function () {
 
     Route::get('applications/{namespace}/service', [ApplicationController::class, 'services']);
-    Route::post('applications/{namespace}/activation', [ApplicationController::class, 'activation']);
 
     Route::post('/contract/new', [ContractController::class, 'store']);
     Route::post('/contract/promise', [ContractController::class, 'promise']);
@@ -60,9 +59,11 @@ Route::prefix('v1/')->group(function () {
     Route::post('products/store/{uuid}/all', [ProductController::class, 'get_my_products']);
     // Protected routes requiring a valid Sanctum Bearer token
     Route::middleware('auth:sanctum')->group(function () {
-        Route::post('products/upload/media/{uuid}', [ProductController::class, 'upload_product_media']);
-        Route::get('auth/me', [AuthController::class, 'me']);
+
+        Route::post('applications/{namespace}/activation', [ApplicationController::class, 'activation']);
         Route::post('applications/membership/new/{uuid}', [AccountsController::class, 'join_circle'])->withoutMiddleware(EnsureTokenIsValid::class);
+
+        Route::get('auth/me', [AuthController::class, 'me']);
         Route::post('auth/user/profile', [AuthController::class, 'profile'])->withoutMiddleware(EnsureTokenIsValid::class);
         Route::post('auth/user/guard/create', [AuthController::class, 'create_user_pin'])->withoutMiddleware(EnsureTokenIsValid::class);
         Route::post('auth/user/guard/pin', [AuthController::class, 'verify_user_pin'])->withoutMiddleware(EnsureTokenIsValid::class);
@@ -70,6 +71,7 @@ Route::prefix('v1/')->group(function () {
         Route::post('auth/user/guard/otp', [AuthController::class, 'verify_user_otp'])->withoutMiddleware(EnsureTokenIsValid::class);
         Route::post('auth/user/guard/verify', [AuthController::class, 'request_user_otp'])->withoutMiddleware(EnsureTokenIsValid::class);
 
+        Route::post('products/upload/media/{uuid}', [ProductController::class, 'upload_product_media']);
         Route::post('products/get/all', [ProductController::class, 'get_all_products']);
         Route::post('products/save/{uuid}', [ProductController::class, 'save_products']);
         Route::post('products/find/{uuid}', [ProductController::class, 'find_product']);
