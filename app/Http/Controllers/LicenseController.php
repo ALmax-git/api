@@ -346,7 +346,7 @@ class LicenseController extends Controller
 
         $license->certificate  = $certificate;
         $license->user_id      = $user->id;
-        $license->client_id    = $txContract->client_id;
+        $license->client_id    = $user->client_id;
         $license->software_id  = 1;
         $license->key           = $license_key;
         $license->type          = $billingCycle;
