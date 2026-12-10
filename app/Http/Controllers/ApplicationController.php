@@ -184,12 +184,7 @@ class ApplicationController extends Controller
                     'status'        => TransactionStatus::PENDING->value,
                     'tx_ref'        => $tx,
                     'hash'          => $this->make_hash([$totalAmount, Client::find(1)->wallet->address, $user->client?->wallet->address, $meta, now()]) . $tx,
-                    'description'   => [
-                        'kind' => 'license',
-                        'tx_ref' => $tx,
-                        'contract_id' => $contract->id,
-                        'application_namespace' => $namespace,
-                    ],
+                    'description'   => "License activation for {$namespace} (Ref: {$tx})",
                 ]
             );
             // 4. Create TxContract record
