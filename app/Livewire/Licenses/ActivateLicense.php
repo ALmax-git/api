@@ -18,11 +18,9 @@ class ActivateLicense extends Component
     {
         abort_if($license->activated_at, 403, 'License already activated.');
 
-        abort_unless(auth()->id() === $license->owner_id, 403);
-
         $this->license = $license;
 
-        $this->clients = auth()->user()->clients;
+        $this->clients = $this->license->owner->clients;
     }
 
     public function activate()
@@ -31,7 +29,7 @@ class ActivateLicense extends Component
             'client_id' => ['required', 'exists:clients,id'],
         ]);
 
-        $client = auth()->user()->clients()
+        $client = $this->license->owner->clients
             ->whereKey($this->client_id)
             ->firstOrFail();
 
