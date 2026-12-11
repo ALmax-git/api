@@ -270,6 +270,7 @@ if (!function_exists('user_access')) {
             $permissions[]                      = 'procurement_access';
             $permissions[]                      = 'finance_access';
             $permissions[]                      = 'stocks_management';
+            $permissions[]                      = 'product_management';
         }
 
         foreach ($user->roles ?? [] as $role) {
