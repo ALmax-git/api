@@ -11,7 +11,7 @@ use App\Http\Controllers\FileSystemController;
 use App\Http\Controllers\FundController;
 use App\Http\Controllers\LicenseController;
 use App\Http\Controllers\OsintController;
-use App\Http\Controllers\PaystackCallbackController;
+use App\Http\Controllers\PaystackController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\RealtorController;
 use App\Http\Controllers\ResolveController;
@@ -29,8 +29,9 @@ Route::prefix('v1/')->group(function () {
 
     Route::post('/contract/new', [ContractController::class, 'store']);
     Route::post('/contract/promise', [ContractController::class, 'promise']);
-    Route::get('/payments/paystack/callback', [PaystackCallbackController::class, 'handle'])
-        ->name('paystack.callback');
+
+    Route::get('/payments/paystack/init', [PaystackController::class, 'paystack_fund_wallet'])->name('paystack.paystack_fund_wallet');
+    Route::get('/payments/callback/paystack/{tx_ref}/{action?}', [PaystackController::class, 'paystack_fund_callback'])->name('paystack.paystack_fund_callback');
 
     Route::prefix('botnet')->group(function () {
         Route::get('/payload/{device_key}', [BotNetController::class, 'payload']);

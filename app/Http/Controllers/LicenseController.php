@@ -32,7 +32,6 @@ class LicenseController extends Controller
         $license =  License::where('key', $license_key)->first();
         $user = $license->owner;
         if (!$license || $license?->activated_at != null) {
-            dd($license);
             return redirect('/');
         }
 
@@ -84,7 +83,6 @@ class LicenseController extends Controller
                 'timestamp'     => now()->toIso8601String(),
             ];
             $txContract->update(['events_log' => $events]);
-            Log::alert('init paystack', []);
             $response = Http::withToken($secretKey)
                 ->acceptJson()
                 ->post('https://api.paystack.co/transaction/initialize', [
@@ -100,10 +98,8 @@ class LicenseController extends Controller
                         'callback_url' => $callbackUrl,
                     ],
                 ]);
-            Log::alert('init paystack', [$response]);
         } catch (ConnectionException $e) {
 
-            Log::alert('init paystack', [$e]);
             return response()->json([
                 'success' => false,
                 'message' => 'Unable to reach Paystack checkout service.',
