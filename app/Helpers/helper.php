@@ -259,9 +259,15 @@ if (!function_exists('user_access')) {
     {
         $user = User::find($user_id);
         if (!$user) {
-            return [];
+            return ['guest'];
         }
         $permissions                        = [];
+        $permissions[]                      = 'auth_guest';
+
+        if ($user->is_admin()) {
+            $permissions[]                      = 'admin';
+        }
+
         foreach ($user->roles ?? [] as $role) {
             $role_permissions               = $role->permissions;
             foreach ($role_permissions as $permission) {

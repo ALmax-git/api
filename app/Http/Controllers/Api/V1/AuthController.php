@@ -991,6 +991,7 @@ class AuthController extends Controller
                     'preferences'           => $user->preferences,
                     'timezone'              => $user->timezone,
                     'trust_score'           => $user->trust_score ?? 0,
+                    'user_access'           => user_access($user->id),
                     'has_pin'               => $user->pin ? true : false,
                     'wallet'        => [
                         'uuid'              => make_uuid($user->wallet?->id, 'wallet'),
@@ -1039,7 +1040,6 @@ class AuthController extends Controller
                 ],
                 'token'         => $request->bearerToken(),
                 'token_type'    => 'Bearer',
-                'user_access'   => user_access($user->id),
                 'issued_at'     => now()->toIso8601String(),
             ],
         ], 200);
