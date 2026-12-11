@@ -15,6 +15,7 @@ use App\Http\Controllers\PaystackController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\RealtorController;
 use App\Http\Controllers\ResolveController;
+use App\Http\Controllers\RoleBaseController;
 use App\Http\Controllers\SalesController;
 use App\Http\Middleware\EnsureTokenIsValid;
 use App\Models\User;
@@ -65,6 +66,7 @@ Route::prefix('v1/')->group(function () {
     // Protected routes requiring a valid Sanctum Bearer token
     Route::middleware('auth:sanctum')->group(function () {
 
+
         Route::post('applications/{namespace}/activation', [ApplicationController::class, 'activation']);
         Route::post('applications/membership/new/{uuid}', [AccountsController::class, 'join_circle'])->withoutMiddleware(EnsureTokenIsValid::class);
 
@@ -89,6 +91,15 @@ Route::prefix('v1/')->group(function () {
         Route::post('client/store/procurement/new', [SalesController::class, 'new_procurement']);
         Route::post('client/store/procurement/load', [SalesController::class, 'load_procurement']);
         Route::post('client/staffs/{uuid}/all', [AccountsController::class, 'store_staffs']);
+
+        Route::post('client/store/{uuid}/roles/get', [RoleBaseController::class, 'get_client_role']);
+        Route::post('client/store/{uuid}/roles/permission/all', [RoleBaseController::class, 'get_all_permission_role']);
+        Route::post('client/store/{uuid}/roles/add', [RoleBaseController::class, 'create_client_role']);
+        Route::post('client/store/{uuid}/roles/remove', [RoleBaseController::class, 'remove_client_role']);
+        Route::post('client/store/{uuid}/roles/permission/add', [RoleBaseController::class, 'create_client_permission']);
+        Route::post('client/store/{uuid}/roles/permission/remove', [RoleBaseController::class, 'remove_client_permission']);
+        Route::post('client/store/{uuid}/roles/add/user_role', [RoleBaseController::class, 'add_user_role']);
+        Route::post('client/store/{uuid}/roles/remove/user_role', [RoleBaseController::class, 'remove_user_role']);
 
         Route::post('client/store/{uuid}/devices/create', [BotNetController::class, 'create_device']);
         Route::post('client/store/{uuid}/devices/all', [BotNetController::class, 'store_devices']);
