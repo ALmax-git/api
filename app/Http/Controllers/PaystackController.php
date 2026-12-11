@@ -154,7 +154,7 @@ class PaystackController extends Controller
         $walletId = $history->wallet_id;
 
         if (in_array($history->status, ['completed', 'successful', TransactionStatus::SUCCESS->value])) {
-            return redirect()->route('app')->with('info', 'This transaction has already been processed.');
+            return redirect()->away('https://almaxcloud.com')->with('info', 'This transaction has already been processed.');
         }
 
         $wallet = Wallet::with(['assets' => function ($query) {
@@ -211,11 +211,19 @@ class PaystackController extends Controller
             $this->credit_wallet($wallet, $amount_settled, 'NGN', $_wallet, $fee);
 
             DB::commit();
-            return redirect()->route('app')->with('success', 'Wallet funded successfully');
+            return response()->json([
+                'success' => true,
+                'tx_re'     => $history->tx_ref,
+                'message' =>  'Payment verification successfull.',
+            ], 200);
         } catch (\Throwable $e) {
             DB::rollBack();
             Log::error('Error processing balancing operations trace:', ['error' => $e->getMessage(), 'tx_ref' => $history->tx_ref]);
-            return redirect()->route('app')->with('error', 'Ledger balancing allocation processing mismatch.');
+            return response()->json([
+                'success' => false,
+                'tx_re'     => $history->tx_ref,
+                'message' =>  'Payment verification failed.',
+            ], 500);
         }
     }
     protected function credit_wallet(Wallet $wallet, float $amount, string $currencySign, Wallet $_wallet, float $fee)
