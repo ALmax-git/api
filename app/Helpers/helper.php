@@ -265,7 +265,11 @@ if (!function_exists('user_access')) {
         $permissions[]                      = 'auth_guest';
 
         if ($user->is_admin()) {
-            $permissions[]                      = 'admin';
+            $permissions[]                      = 'business_access';
+            $permissions[]                      = 'products_access';
+            $permissions[]                      = 'procurement_access';
+            $permissions[]                      = 'finance_access';
+            $permissions[]                      = 'stocks_management';
         }
 
         foreach ($user->roles ?? [] as $role) {
