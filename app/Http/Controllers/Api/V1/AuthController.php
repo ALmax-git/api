@@ -964,6 +964,8 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
+
+
         return response()->json([
             'success' => true,
             'message' => 'Authentication successful.',
@@ -993,6 +995,53 @@ class AuthController extends Controller
                     'trust_score'           => $user->trust_score ?? 0,
                     'user_access'           => user_access($user->id),
                     'has_pin'               => $user->pin ? true : false,
+                    'store'                 => !$user->is_admin() ? null : [
+                        'name'              => $user->client->name,
+                        'wallet'            => [
+                            'uuid'              => make_uuid($user->client->wallet?->id, 'wallet'),
+                            'label'             => $user->client->wallet?->label ?? null,
+                            'icon_url'          => $user->client->wallet?->icon_url ?? null,
+                            'address'           => $user->client->wallet?->address ?? null,
+                            'number'            => $user->client->wallet?->number ?? null,
+                            'locked_balance'    => $user->client->wallet?->locked_balance ?? 0,
+                            'balance'           => $user->client->wallet?->balance ?? 0,
+                            'available_balance' => $user->client->wallet?->available_balance ?? 0,
+                            'created_by'        => $user->client->wallet?->created_by ?? null,
+                            'provider'          => $user->client->wallet?->provider ?? 'com.almaxcloud.corex',
+                            'tag'               => $user->client->wallet?->tag ?? null,
+                            'metadata'          => $user->client->wallet?->metadata ?? null,
+                            'is_default'        => $user->client->wallet?->is_default ?? null,
+                            'is_active'         => $user->client->wallet?->is_active ?? null,
+                            'status'            => $user->client->wallet?->status ?? null,
+                            'last_balance_sync' => $user->client->wallet?->last_balance_sync ?? null,
+                            'activated_at'      => $user->client->wallet?->activated_at ?? null,
+                            'deactivated_at'    => $user->client->wallet?->deactivated_at ?? null,
+                            'account_number'    => $user->client->wallet?->account_number ?? null,
+                            'account_name'      => $user->client->wallet?->account_name ?? null,
+                            'bank_id'           => $user->client->wallet?->bank_id ?? null,
+                            'bank_name'         => $user->client->wallet?->bank?->name ?? null,
+                            'assets'            => $user->client->wallet?->assets->map(
+                                fn($asset) => [
+                                    'balance'           => $asset->balance,
+                                    'address'           => $asset->address,
+                                    'locked_balance'    => $asset->locked_balance,
+                                    'pending_balance'   => $asset->pending_balance,
+                                    'status'            => $asset->status,
+                                    'type'              => $asset->asset?->type,
+                                    'icon_url'          => $asset->asset?->icon_url,
+                                    'label'             => $asset->asset?->label,
+                                    'symbol'            => $asset->asset?->symbol,
+                                    'is_verified'       => $asset->asset?->is_verified,
+                                    'value'             => $asset->asset?->value,
+                                    'code'              => $asset->asset?->code,
+                                    'description'       => $asset->asset?->description,
+                                    'is_active'         => $asset->asset?->is_active,
+                                    'withdrawal_fee'    => $asset->asset?->withdrawal_fee,
+                                    'network_fee'       => $asset->asset?->network_fee,
+                                ]
+                            )
+                        ]
+                    ],
                     'wallet'        => [
                         'uuid'              => make_uuid($user->wallet?->id, 'wallet'),
                         'label'             => $user->wallet?->label ?? null,
