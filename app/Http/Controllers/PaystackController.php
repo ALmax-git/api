@@ -24,7 +24,7 @@ class PaystackController extends Controller
         $request->validate(
             [
                 'amount'                        => 'required|numeric|min:1',
-                'wallet_id'                     => 'required|string',
+                'wallet_address'                     => 'required|string',
             ]
         );
 
