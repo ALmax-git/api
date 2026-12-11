@@ -265,7 +265,7 @@
                     <span>/</span>
                     <span class="text-core-cyan" x-text="currentDocTitle"></span>
                 </div>
-                           <div class="animate-fadeIn space-y-8" style="display: none;" x-show="activeDocId === 'window-context_menu'">
+                <div class="animate-fadeIn space-y-8" style="display: none;" x-show="activeDocId === 'window-context_menu'">
 
                     <!-- Endpoint Parameters Table -->
                     <div class="space-y-6 text-sm text-slate-300">
@@ -433,7 +433,6 @@ input.foc {
                         </div>
                     </div>
 
-         
                     <!-- Code Example Box -->
                     <div class="glass-panel border-core-border overflow-hidden rounded-xl border">
                         <div class="border-core-border flex items-center justify-between border-b bg-slate-950 px-4 py-3">
@@ -570,7 +569,7 @@ curl https://api.almaxcloud.com/api/v1/auth/verify \
 
                         <h3 class="text-lg font-bold text-white">Authenticated session endpoints</h3>
                         <ul class="list-disc space-y-2 pl-5 text-xs text-slate-400">
-                            <li>`GET /api/v1/auth/me` — current user and token details</li>
+                            <li>`POST /api/v1/auth/me` — current user and token details</li>
                             <li>`GET /api/v1/auth/verify` — lightweight authentication ping</li>
                             <li>`GET /api/v1/auth/devices` — active device sessions</li>
                             <li>`POST /api/v1/auth/logout` — revoke the current token</li>
@@ -629,7 +628,7 @@ curl https://api.almaxcloud.com/api/v1/auth/verify \
                                         <td class="p-3">Load public application data</td>
                                     </tr>
                                     <tr>
-                                        <td class="p-3 font-mono text-sky-400">GET</td>
+                                        <td class="p-3 font-mono text-sky-400">POST</td>
                                         <td class="text-core-cyan p-3 font-mono">/auth/me · /auth/verify</td>
                                         <td class="p-3">Read user context or verify a token</td>
                                     </tr>

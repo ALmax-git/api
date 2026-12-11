@@ -68,7 +68,7 @@ Route::prefix('v1/')->group(function () {
         Route::post('applications/{namespace}/activation', [ApplicationController::class, 'activation']);
         Route::post('applications/membership/new/{uuid}', [AccountsController::class, 'join_circle'])->withoutMiddleware(EnsureTokenIsValid::class);
 
-        Route::get('auth/me', [AuthController::class, 'me']);
+        Route::post('auth/me', [AuthController::class, 'me']);
         Route::post('auth/user/profile', [AuthController::class, 'profile'])->withoutMiddleware(EnsureTokenIsValid::class);
         Route::post('auth/user/guard/create', [AuthController::class, 'create_user_pin'])->withoutMiddleware(EnsureTokenIsValid::class);
         Route::post('auth/user/guard/pin', [AuthController::class, 'verify_user_pin'])->withoutMiddleware(EnsureTokenIsValid::class);

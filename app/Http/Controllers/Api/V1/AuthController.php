@@ -962,16 +962,85 @@ class AuthController extends Controller
      */
     public function me(Request $request): JsonResponse
     {
+        $user = $request->user();
+
         return response()->json([
             'success' => true,
+            'message' => 'Authentication successful.',
             'data' => [
-                'user' => new UserResource($request->user()),
-                'current_device' => [
-                    'id' => $request->user()->currentAccessToken()->id,
-                    'name' => $request->user()->currentAccessToken()->name,
-                    'abilities' => $request->user()->currentAccessToken()->abilities,
-                    'last_used_at' => $request->user()->currentAccessToken()->last_used_at?->toIso8601String(),
+                'user' => [
+                    'id'                    => make_uuid($user->id, 'user'),
+                    'client_id'             => make_uuid($user->client_id, 'client'),
+                    'name'                  => $user->name,
+                    'username'              => $user->username,
+                    'email'                 => $user->email,
+                    'first_name'            => $user->first_name,
+                    'surname'               => $user->surname,
+                    'last_name'             => $user->last_name,
+                    'phone_number'          => $user->phone_number,
+                    'country'               => $user->country?->name,
+                    'state'                 => $user->state?->name,
+                    'city'                  => $user->city?->name,
+                    'bio'                   => $user->bio,
+                    'profile_photo_url'     => $user->profile_photo_url ?? 'https://api.dicebear.com/10.x/planets/svg?seed=happy',
+                    'language'              => $user->language,
+                    'gender'                => $user->gender,
+                    'address'               => $user->address,
+                    'date_of_birth'         => $user->date_of_birth,
+                    'status'                => $user->status,
+                    'preferences'           => $user->preferences,
+                    'timezone'              => $user->timezone,
+                    'trust_score'           => $user->trust_score ?? 0,
+                    'has_pin'               => $user->pin ? true : false,
+                    'wallet'        => [
+                        'uuid'              => make_uuid($user->wallet?->id, 'wallet'),
+                        'label'             => $user->wallet?->label ?? null,
+                        'icon_url'          => $user->wallet?->icon_url ?? null,
+                        'address'           => $user->wallet?->address ?? null,
+                        'number'            => $user->wallet?->number ?? null,
+                        'locked_balance'    => $user->wallet?->locked_balance ?? 0,
+                        'balance'           => $user->wallet?->balance ?? 0,
+                        'available_balance' => $user->wallet?->available_balance ?? 0,
+                        'created_by'        => $user->wallet?->created_by ?? null,
+                        'provider'          => $user->wallet?->provider ?? 'com.almaxcloud.corex',
+                        'tag'               => $user->wallet?->tag ?? null,
+                        'metadata'          => $user->wallet?->metadata ?? null,
+                        'is_default'        => $user->wallet?->is_default ?? null,
+                        'is_active'         => $user->wallet?->is_active ?? null,
+                        'status'            => $user->wallet?->status ?? null,
+                        'last_balance_sync' => $user->wallet?->last_balance_sync ?? null,
+                        'activated_at'      => $user->wallet?->activated_at ?? null,
+                        'deactivated_at'    => $user->wallet?->deactivated_at ?? null,
+                        'account_number'    => $user->wallet?->account_number ?? null,
+                        'account_name'      => $user->wallet?->account_name ?? null,
+                        'bank_id'           => $user->wallet?->bank_id ?? null,
+                        'bank_name'         => $user->wallet?->bank?->name ?? null,
+                        'assets'            => $user->wallet?->assets->map(
+                            fn($asset) => [
+                                'balance'           => $asset->balance,
+                                'address'           => $asset->address,
+                                'locked_balance'    => $asset->locked_balance,
+                                'pending_balance'   => $asset->pending_balance,
+                                'status'            => $asset->status,
+                                'type'              => $asset->asset?->type,
+                                'icon_url'          => $asset->asset?->icon_url,
+                                'label'             => $asset->asset?->label,
+                                'symbol'            => $asset->asset?->symbol,
+                                'is_verified'       => $asset->asset?->is_verified,
+                                'value'             => $asset->asset?->value,
+                                'code'              => $asset->asset?->code,
+                                'description'       => $asset->asset?->description,
+                                'is_active'         => $asset->asset?->is_active,
+                                'withdrawal_fee'    => $asset->asset?->withdrawal_fee,
+                                'network_fee'       => $asset->asset?->network_fee,
+                            ]
+                        )
+                    ]
                 ],
+                'token'         => $request->bearerToken(),
+                'token_type'    => 'Bearer',
+                'user_access'   => user_access($user->id),
+                'issued_at'     => now()->toIso8601String(),
             ],
         ], 200);
     }
