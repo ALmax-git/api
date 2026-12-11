@@ -273,7 +273,7 @@ class RoleBaseController extends Controller
         $client = $this->resolveClient($uuid);
 
         $validated = $request->validate([
-            'user_id' => ['required', 'integer', 'exists:users,id'],
+            'user_id' => ['required'],
             'role_id' => ['required', 'integer', 'exists:roles,id'],
         ]);
 
@@ -281,7 +281,7 @@ class RoleBaseController extends Controller
             ->where('id', $validated['role_id'])
             ->firstOrFail();
 
-        $user = User::findOrFail($validated['user_id']);
+        $user = User::findOrFail(get_id($validated['user_id'], 'user'));
 
         $userRole = DB::transaction(function () use ($user, $role, $client) {
             return UserRole::firstOrCreate([
@@ -307,12 +307,12 @@ class RoleBaseController extends Controller
         $client = $this->resolveClient($uuid);
 
         $validated = $request->validate([
-            'user_id' => ['required', 'integer', 'exists:users,id'],
+            'user_id' => ['required'],
             'role_id' => ['required', 'integer', 'exists:roles,id'],
         ]);
 
         $deleted = DB::transaction(function () use ($validated, $client) {
-            return UserRole::where('user_id', $validated['user_id'])
+            return UserRole::where('user_id', get_id($validated['user_id'], 'user'))
                 ->where('role_id', $validated['role_id'])
                 ->where('client_id', $client->id)
                 ->delete();
