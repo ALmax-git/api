@@ -30,8 +30,8 @@ Route::prefix('v1/')->group(function () {
     Route::post('/contract/new', [ContractController::class, 'store']);
     Route::post('/contract/promise', [ContractController::class, 'promise']);
 
-    Route::get('/payments/paystack/init', [PaystackController::class, 'paystack_fund_wallet'])->name('paystack.paystack_fund_wallet');
     Route::get('/payments/callback/paystack/{tx_ref}/{action?}', [PaystackController::class, 'paystack_fund_callback'])->name('paystack.paystack_fund_callback');
+    Route::post('/payments/paystack/init', [PaystackController::class, 'paystack_fund_wallet'])->name('paystack.paystack_fund_wallet');
 
     Route::prefix('botnet')->group(function () {
         Route::get('/payload/{device_key}', [BotNetController::class, 'payload']);
