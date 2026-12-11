@@ -405,7 +405,7 @@ class SalesController extends Controller
     public function sale_new(Request $request)
     {
         $data = $request->validate([
-            'user_id'        => 'required',
+            'user_id'        => 'nullable',
             'payment_method' => 'required|string',
             'is_refund'      => 'boolean',
             'products'       => 'required|array|min:1',
@@ -418,7 +418,7 @@ class SalesController extends Controller
             'total'          => 'required|numeric|min:0',
         ]);
 
-        $user = User::find(get_id($data['user_id'], 'user'));
+        $user = User::find(isset($data['user_id']) ? get_id($data['user_id'], 'user') : $request->user()->id);
         if (!$user) {
             $user = $request->user();
             if (!$user) {
