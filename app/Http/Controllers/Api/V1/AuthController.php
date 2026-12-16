@@ -82,7 +82,7 @@ class AuthController extends Controller
                 'name' => $request->name,
                 'email' => $request->email,
                 'password' => Hash::make($request->password),
-                'client_id' => $client?->id,
+                'client_id' => $client?->id ?? 1,
             ]
         );
         // referral
@@ -238,7 +238,7 @@ class AuthController extends Controller
                         ),
                     ],
                 ],
-                'token' => $request->bearerToken(),
+                'token' => $token->plainTextToken,
                 'token_type' => 'Bearer',
                 'issued_at' => now()->toIso8601String(),
             ],
@@ -1135,7 +1135,7 @@ class AuthController extends Controller
                             ),
                         ],
                     ],
-                    'token' => $request->bearerToken(),
+                    'token' => $token->plainTextToken,
                     'token_type' => 'Bearer',
                     'issued_at' => now()->toIso8601String(),
                 ],
