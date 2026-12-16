@@ -2,48 +2,50 @@
 
 namespace App\Events;
 
-use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
-use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
+use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
-use Illuminate\Queue\SerializesModels;
-use Illuminate\Support\Facades\Log;
+use InvalidArgumentException;
 
-class CallSignal implements ShouldBroadcast
+/**
+ * @deprecated Use XConnectSignalReceived for validated X-Connect sessions.
+ */
+class CallSignal implements ShouldBroadcastNow
 {
-    use Dispatchable, InteractsWithSockets, SerializesModels;
+    use Dispatchable, InteractsWithSockets;
 
-    public $data;
-    public $to;
+    private readonly string $recipientChannelId;
 
-    public function __construct($data, $to)
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    public function __construct(private readonly array $data, string|int $to)
     {
-        $this->data = $data;
-        $this->to = $to;
+        $this->recipientChannelId = is_int($to)
+            ? make_uuid((int) $to, 'user')
+            : (string) $to;
 
-        Log::info('📦 CallSignal created', [
-            'type' => $data['type'] ?? 'unknown',
-            'from' => $data['from'] ?? 'unknown',
-            'to' => $to
-        ]);
+        if (get_id($this->recipientChannelId, 'user') <= 0) {
+            throw new InvalidArgumentException('Call signals require a valid user recipient.');
+        }
     }
 
-    public function broadcastOn()
+    public function broadcastOn(): PrivateChannel
     {
-        Log::info('📢 Broadcasting on channel: call.' . $this->to);
-        return new Channel('call');
+        return new PrivateChannel('xconnect.user.'.$this->recipientChannelId);
     }
 
-    public function broadcastAs()
+    public function broadcastAs(): string
     {
-        return 'signal';
+        return 'xconnect.signal';
     }
 
-    public function broadcastWith()
+    /**
+     * @return array<string, mixed>
+     */
+    public function broadcastWith(): array
     {
-        return [
-            'data' => $this->data
-        ];
+        return $this->data;
     }
 }

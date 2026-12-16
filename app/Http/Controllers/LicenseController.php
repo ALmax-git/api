@@ -10,36 +10,38 @@ use App\Models\Asset;
 use App\Models\Client;
 use App\Models\Contract;
 use App\Models\License;
-use App\Models\Order;
 use App\Models\Transaction;
 use App\Models\TxContract;
 use App\Models\Wallet;
 use App\Models\WalletAsset;
-use App\Models\XApp;
 use Exception;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class LicenseController extends Controller
 {
-
     public function activate_license(Request $request, string $license_key)
     {
-        $license =  License::where('key', $license_key)->first();
-        $user = $license->owner;
-        if (!$license || $license?->activated_at != null) {
+        $license = License::where('key', $license_key)->first();
+        if (! $license || $license->activated_at !== null) {
             return redirect('/');
         }
+        $user = $license->owner;
 
         return view('licenses_activate', compact('license', 'user'));
     }
+
     public function pay_license_activation_with_paystack(Request $request, string $tx)
     {
         $transction = Transaction::where('tx_ref', $tx)->first();
+        if (! $transction) {
+            return response()->json(['success' => false, 'message' => 'License transaction not found.'], 404);
+        }
         $txContract = TxContract::where('tx_ref', $transction->id)->first();
 
         if (! $txContract) {
@@ -47,6 +49,10 @@ class LicenseController extends Controller
                 'success' => false,
                 'message' => 'License transaction reference not found.',
             ], 404);
+        }
+
+        if ($request->user() && (int) $request->user()->id !== (int) $txContract->initiator_id) {
+            return response()->json(['success' => false, 'message' => 'You cannot pay this activation.'], 403);
         }
 
         $user = $request->user() ?? $txContract->initiator;
@@ -69,18 +75,18 @@ class LicenseController extends Controller
             ], 422);
         }
 
-        $tx_ref = generate_tx_ref();
+        $tx_ref = 'COREX-'.Str::upper(Str::random(12)).'-'.now()->timestamp;
         $callbackUrl = "https://api.almaxcloud.com/api/v1/license/activation/with/paystack/callback/{$tx}/{$tx_ref}";
         $secretKey = config('services.paystack.secret_key');
         try {
             // Persist initialization event in events_log
             $events = $txContract->events_log ?? [];
             $events[] = [
-                'event'         => 'paystack_checkout_initialized',
-                '_tx_ref'       => $tx_ref,
-                'tx_ref'        => $txContract->tx_ref,
-                'callback_url'  => $callbackUrl,
-                'timestamp'     => now()->toIso8601String(),
+                'event' => 'paystack_checkout_initialized',
+                '_tx_ref' => $tx_ref,
+                'tx_ref' => $txContract->tx_ref,
+                'callback_url' => $callbackUrl,
+                'timestamp' => now()->toIso8601String(),
             ];
             $txContract->update(['events_log' => $events]);
             $response = Http::withToken($secretKey)
@@ -117,14 +123,13 @@ class LicenseController extends Controller
 
         $checkoutUrl = $body['data']['authorization_url'];
 
-
         Log::alert('inited paystack', []);
         $transction->wallet->history()->create([
-            'amount'      => $transction->amount,
-            'tx_ref'      => $transction->tx_ref,
-            'status'      => TransactionStatus::PENDING->value,
-            'type'        => TransactionType::DEPOSIT->value,
-            'description' => "Funding wallet",
+            'amount' => $transction->amount,
+            'tx_ref' => $transction->tx_ref,
+            'status' => TransactionStatus::PENDING->value,
+            'type' => TransactionType::DEPOSIT->value,
+            'description' => 'Funding wallet',
         ]);
 
         Log::alert('init paystack', [$transction]);
@@ -143,13 +148,16 @@ class LicenseController extends Controller
 
     public function license_activation_with_paystack(Request $request, string $tx, string $tx_ref)
     {
-        // Paystack may also append ?reference=... on redirect; prefer $tx_ref or fallback if provided
-        $paystackRef = $request->query('reference') ?: $tx_ref;
-
+        $paystackRef = $tx_ref;
+        if ($request->query('reference') && ! hash_equals($paystackRef, (string) $request->query('reference'))) {
+            return response()->json(['success' => false, 'message' => 'Payment reference does not match this activation.'], 422);
+        }
 
         $transction = Transaction::where('tx_ref', $tx)->first();
+        if (! $transction) {
+            return response()->json(['success' => false, 'message' => 'License transaction not found.'], 404);
+        }
         $txContract = TxContract::where('tx_ref', $transction->id)->first();
-
 
         if (! $txContract) {
             return response()->json([
@@ -158,12 +166,25 @@ class LicenseController extends Controller
             ], 404);
         }
 
+        $referenceWasInitialized = collect($txContract->events_log ?? [])->contains(
+            fn (array $event): bool => ($event['event'] ?? null) === 'paystack_checkout_initialized'
+                && isset($event['_tx_ref'])
+                && hash_equals($paystackRef, (string) $event['_tx_ref'])
+        );
+        if (! $referenceWasInitialized) {
+            return response()->json(['success' => false, 'message' => 'Payment reference was not initialized for this activation.'], 422);
+        }
+
+        if ($request->user() && (int) $request->user()->id !== (int) $txContract->initiator_id) {
+            return response()->json(['success' => false, 'message' => 'You cannot activate this license.'], 403);
+        }
+
         $secretKey = config('services.paystack.secret_key');
 
         try {
             $verifyResponse = Http::withToken($secretKey)
                 ->acceptJson()
-                ->get("https://api.paystack.co/transaction/verify/" . urlencode($paystackRef));
+                ->get('https://api.paystack.co/transaction/verify/'.urlencode($paystackRef));
         } catch (ConnectionException $e) {
             Log::error('Paystack verification connection failed', [
                 'tx' => $tx,
@@ -188,12 +209,24 @@ class LicenseController extends Controller
             ], 422);
         }
 
+        $expectedAmountInKobo = (int) round((float) $txContract->amount * 100);
+        $expectedCurrency = strtoupper((string) (($txContract->conditions ?? [])['currency'] ?? 'NGN'));
+        if ((string) ($paidData['reference'] ?? '') !== $paystackRef
+            || (int) ($paidData['amount'] ?? 0) !== $expectedAmountInKobo
+            || strtoupper((string) ($paidData['currency'] ?? '')) !== $expectedCurrency) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Verified payment details do not match the activation amount and currency.',
+            ], 422);
+        }
+
         // Convert Paystack kobo back to NGN
-        $paidAmount = isset($paidData['amount']) ? ((float) $paidData['amount']) / 100 : (float) $txContract->amount;
+        $paidAmount = ((float) $paidData['amount']) / 100;
         $currencySign = $paidData['currency'] ?? 'NGN';
         $nowIso = now()->toIso8601String();
 
         // 1. Find related Contract (by model/model_id or conditions)
+        $conditions = $txContract->conditions ?? [];
         $contract = null;
         if ($txContract->model === Contract::class && $txContract->model_id) {
             $contract = Contract::find($txContract->model_id);
@@ -201,12 +234,13 @@ class LicenseController extends Controller
             $contract = Contract::find($conditions['contract_id']);
         }
         try {
-            $result = DB::transaction(function () use ($txContract,  $contract, $tx, $tx_ref, $paystackRef, $paidAmount, $currencySign, $paidData, $nowIso) {
+            $result = DB::transaction(function () use ($txContract, $transction, $contract, $tx, $tx_ref, $paystackRef, $paidAmount, $currencySign, $paidData, $nowIso) {
                 // Re-lock TxContract inside transaction for idempotency
                 $contractTx = TxContract::where('id', $txContract->id)->lockForUpdate()->first();
 
                 $conditions = $contractTx->conditions ?? [];
                 $events = $contractTx->events_log ?? [];
+                $isCoreXLicensePurchase = ($conditions['purpose'] ?? null) === 'corex_license_purchase';
 
                 // Avoid double-crediting if already completed/verified for this payment ref
                 $alreadyVerified = ($conditions['verified_paystack_ref'] ?? null) === $paystackRef
@@ -214,12 +248,11 @@ class LicenseController extends Controller
                         ? $contractTx->status->value
                         : $contractTx->status) === 'success'));
 
-
                 // 2. Resolve initiator wallet ($wallet) and source tracking wallet ($_wallet)
                 $wallet = Wallet::find($contractTx->wallet_id);
-                $_wallet = Wallet::find($contractTx->_wallet_id ?? 1);
+                $_wallet = $isCoreXLicensePurchase ? null : Wallet::find($contractTx->_wallet_id ?? 1);
 
-                if (! $wallet || ! $_wallet) {
+                if (! $wallet || (! $isCoreXLicensePurchase && ! $_wallet)) {
                     throw new Exception('Initiator wallet or source tracking wallet not found.');
                 }
 
@@ -229,15 +262,21 @@ class LicenseController extends Controller
                     ->first();
 
                 if (! $alreadyVerified) {
-                    // 4. Credit initiator wallet via credit_wallet()
-                    $this->credit_wallet($_wallet, $paidAmount, $currencySign, $wallet, 0.0);
+                    if (! $historyRecord) {
+                        throw new Exception('Activation payment history was not found.');
+                    }
+
+                    if (! $isCoreXLicensePurchase) {
+                        $this->credit_wallet($_wallet, $paidAmount, $currencySign, $wallet, 0.0);
+                    }
 
                     // Update or record history entry tied to $tx
-                    // if ($historyRecord) {
-                    $his = $historyRecord->update([
+                    $historyRecord->update([
                         'status' => 'success',
-                        'description' => ($historyRecord->description ?? "Activation {$tx}") . " [Paystack Ref: {$paystackRef}]",
+                        'description' => ($historyRecord->description ?? "Activation {$tx}")." [Paystack Ref: {$paystackRef}]",
                     ]);
+                    $his = $historyRecord->fresh();
+                    $transction->update(['status' => TransactionStatus::SUCCESS->value]);
 
                     // 5. Update TxContract status with $tx
                     $conditions['original_tx_ref'] = $tx;
@@ -310,59 +349,87 @@ class LicenseController extends Controller
             ], 500);
         }
         $user = $txContract->initiator;
+        if (! $user) {
+            return response()->json(['success' => false, 'message' => 'Activation owner not found.'], 404);
+        }
 
-        $conditions = $txContract->conditions ?? [];
+        $conditions = $result['tx_contract']->conditions ?? [];
 
         $billingCycle = $conditions['billing_cycle'] ?? 'lifetime';
-        $totalAmount  = $conditions['total_amount'] ?? 0;
-        $namespace    = $conditions['application_namespace'] ?? null;
+        $totalAmount = $conditions['total_amount'] ?? 0;
+        $namespace = $conditions['application_namespace'] ?? null;
+        $licenseWasAlreadyIssued = ! empty($conditions['license_id']);
 
         $now = now();
 
-        // Generate license credentials
-        $license_key  = generate_wallet_address($user->id);
-        $license_hash = Hash::make($license_key . '|' . $tx);
-
-        // Determine license duration
         $expiresAt = match ($billingCycle) {
             'monthly' => $now->copy()->addMonth(),
-            'yearly'  => $now->copy()->addYear(),
+            'yearly' => $now->copy()->addYear(),
             'lifetime' => null,
-            default   => null,
+            default => null,
         };
-        // Create certificate
-        $expires_at = $expiresAt?->toDateTimeString() ?? 'Never';
-        $certificate = <<<EOT
+
+        $clientId = $result['contract']?->client_id ?? $conditions['client_id'] ?? $user->client_id;
+        $license = DB::transaction(function () use ($txContract, $tx, $user, $clientId, $billingCycle, $totalAmount, $namespace, $now, $expiresAt): License {
+            $lockedTxContract = TxContract::query()->lockForUpdate()->findOrFail($txContract->id);
+            $lockedConditions = $lockedTxContract->conditions ?? [];
+
+            if (! empty($lockedConditions['license_id'])) {
+                return License::query()->findOrFail($lockedConditions['license_id']);
+            }
+
+            $existingLicense = License::query()
+                ->where('certificate', 'like', '%Payment:: '.$tx.'%')
+                ->first();
+
+            if ($existingLicense) {
+                $lockedConditions['license_id'] = $existingLicense->id;
+                $lockedTxContract->update(['conditions' => $lockedConditions]);
+
+                return $existingLicense;
+            }
+
+            $licenseKey = generate_wallet_address($user->id);
+            $licenseHash = Hash::make($licenseKey.'|'.$tx);
+            $expiryLabel = $expiresAt?->toDateTimeString() ?? 'Never';
+            $licenseType = in_array($billingCycle, ['monthly', 'yearly'], true) ? 'subscription' : 'lifetime';
+            $certificate = <<<EOT
                         -----BEGIN ALMAX LICENSE CERTIFICATE-----
                         Type:: {$billingCycle}
                         Active:: Yes
                         Issued:: {$now->toDateTimeString()}
-                        Expire:: {$expires_at}
+                        Expire:: {$expiryLabel}
                         Price:: NGN {$totalAmount}
                         Payment:: {$tx}
                         Owner:: {$user->name}
                         Namespace:: {$namespace}
-                        License Key:: {$license_key}
+                        License Key:: {$licenseKey}
                         ------------------------------------
-                        Hash:: {$license_hash}
+                        Hash:: {$licenseHash}
                         -----END ALMAX LICENSE CERTIFICATE-----
                         EOT;
 
-        // Create license
-        $license = new License();
+            $license = License::create([
+                'certificate' => $certificate,
+                'user_id' => $user->id,
+                'client_id' => $clientId,
+                'software_id' => 1,
+                'key' => $licenseKey,
+                'type' => $licenseType,
+                'status' => 'active',
+                'activated_at' => $now,
+                'expires_at' => $expiresAt,
+            ]);
 
-        $license->certificate  = $certificate;
-        $license->user_id      = $user->id;
-        $license->client_id    = $user->client_id;
-        $license->software_id  = 1;
-        $license->key           = $license_key;
-        $license->type          = $billingCycle;
-        $license->status        = 'active';
-        $license->activated_at  = $now;
-        $license->expires_at    = $expiresAt;
+            $lockedConditions['license_id'] = $license->id;
+            $lockedTxContract->update(['conditions' => $lockedConditions]);
+            Client::query()->whereKey($clientId)->where('status', 'setup')->update(['status' => 'active']);
 
-        $license->save();
-        $activationUrl = 'https://api.almaxcloud.com/api/v1/license/actication/' . $license_key;
+            return $license;
+        });
+
+        $license_key = $license->key;
+        $activationUrl = 'https://api.almaxcloud.com/api/v1/license/actication/'.$license_key;
         $capabilitiesHtml = '';
 
         $initiatorContent = <<<HTML
@@ -429,8 +496,10 @@ class LicenseController extends Controller
         $initiatorSubject = 'Activation Successful — Welcome to Core-X';
         $supportSubject = "Module Activation Notice: {$namespace} ({$tx})";
 
-        email($user->email, $initiatorContent, $initiatorSubject);
-        email('support@almaxcloud.com', $supportContent, $supportSubject);
+        if (! $licenseWasAlreadyIssued) {
+            email($user->email, $initiatorContent, $initiatorSubject);
+            email('support@almaxcloud.com', $supportContent, $supportSubject);
+        }
 
         if ($request->has('no_redirect')) {
             return response()->json([
@@ -450,6 +519,7 @@ class LicenseController extends Controller
                 ],
             ]);
         }
+
         return response()->make(
             "<!DOCTYPE html>
                 <html lang='en'>
@@ -481,16 +551,16 @@ class LicenseController extends Controller
 
     protected function credit_wallet(Wallet $wallet, float $amount, string $currencySign, Wallet $_wallet, float $fee)
     {
-        if (!$_wallet) {
+        if (! $_wallet) {
             throw new Exception('Source tracking instance node configuration undefined.');
         }
 
-        $walletAsset      = $this->getOrCreateWalletAsset($wallet, $currencySign);
-        $_walletAsset     = $this->getOrCreateWalletAsset($_wallet, $currencySign);
+        $walletAsset = $this->getOrCreateWalletAsset($wallet, $currencySign);
+        $_walletAsset = $this->getOrCreateWalletAsset($_wallet, $currencySign);
         $fee_wallet_asset = $this->getOrCreateWalletAsset(Wallet::find(1), 'FD');
 
-        $walletAsset      = WalletAsset::where('id', $walletAsset->id)->lockForUpdate()->first();
-        $_walletAsset     = WalletAsset::where('id', $_walletAsset->id)->lockForUpdate()->first();
+        $walletAsset = WalletAsset::where('id', $walletAsset->id)->lockForUpdate()->first();
+        $_walletAsset = WalletAsset::where('id', $_walletAsset->id)->lockForUpdate()->first();
         $fee_wallet_asset = WalletAsset::where('id', $fee_wallet_asset->id)->lockForUpdate()->first();
 
         if ($walletAsset->status->value !== WalletAssetStatus::ACTIVE->value || $_walletAsset->status->value !== WalletAssetStatus::ACTIVE->value) {
@@ -500,7 +570,7 @@ class LicenseController extends Controller
         if ($fee <= 0) {
             $asset = Asset::where('code', $currencySign)->first();
             if ($asset && $asset->network_fee !== null && $asset->network_fee > 0) {
-                $fee    = $asset->network_fee;
+                $fee = $asset->network_fee;
                 $amount = $amount - $fee;
             }
         } else {
@@ -508,32 +578,32 @@ class LicenseController extends Controller
         }
 
         $payload = [
-            'amount'      => $amount,
-            'tx_ref'      => generate_tx_ref(),
-            'status'      => TransactionStatus::SUCCESS->value,
-            'type'        => TransactionType::DEPOSIT->value,
+            'amount' => $amount,
+            'tx_ref' => generate_tx_ref(),
+            'status' => TransactionStatus::SUCCESS->value,
+            'type' => TransactionType::DEPOSIT->value,
             'description' => "Credit to wallet Address: {$wallet->address}",
         ];
 
         $_wallet->history()->create($payload);
 
         Transaction::create([
-            'wallet_id'    => $wallet->id,
-            '_wallet_id'   => $_wallet->id,
-            'asset_id'     => $walletAsset->asset_id,
+            'wallet_id' => $wallet->id,
+            '_wallet_id' => $_wallet->id,
+            'asset_id' => $walletAsset->asset_id,
             'from_address' => $wallet->address,
-            'to_address'   => $_wallet->address,
-            'status'       => TransactionStatus::SUCCESS->value,
-            'tx_ref'       => $payload['tx_ref'],
-            'hash'         => Transaction::NewHash($payload),
-            'description'  => "Credit to wallet ID: {$wallet->address}",
-            'type'         => TransactionType::DEPOSIT->value,
-            'amount'       => $amount,
-            'network_fee'  => $fee,
-            'prev_hash'    => Transaction::last_hash(),
+            'to_address' => $_wallet->address,
+            'status' => TransactionStatus::SUCCESS->value,
+            'tx_ref' => $payload['tx_ref'],
+            'hash' => Transaction::NewHash($payload),
+            'description' => "Credit to wallet ID: {$wallet->address}",
+            'type' => TransactionType::DEPOSIT->value,
+            'amount' => $amount,
+            'network_fee' => $fee,
+            'prev_hash' => Transaction::last_hash(),
         ]);
 
-        $walletAsset->balance  += $amount;
+        $walletAsset->balance += $amount;
         $walletAsset->save();
 
         $_walletAsset->balance -= ($amount + $fee);
@@ -558,15 +628,15 @@ class LicenseController extends Controller
             return $asset->asset->code === $currencySign;
         });
 
-        if (!$walletAsset) {
-            $asset       = Asset::where('code', $currencySign)->firstOrFail();
+        if (! $walletAsset) {
+            $asset = Asset::where('code', $currencySign)->firstOrFail();
             $walletAsset = $wallet->assets()->create([
-                'asset_id'        => $asset->id,
-                'balance'         => 0,
-                'address'         => generate_wallet_address($wallet->user->id ?? 1),
-                'locked_balance'  => 0,
+                'asset_id' => $asset->id,
+                'balance' => 0,
+                'address' => generate_wallet_address($wallet->user->id ?? 1),
+                'locked_balance' => 0,
                 'pending_balance' => 0,
-                'status'          => WalletAssetStatus::ACTIVE->value,
+                'status' => WalletAssetStatus::ACTIVE->value,
             ]);
         }
 

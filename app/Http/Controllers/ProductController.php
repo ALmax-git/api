@@ -12,29 +12,43 @@ use App\Models\UserClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
-use Spatie\Image\Image;
 use Illuminate\Support\Str;
+use Spatie\Image\Image;
 
 class ProductController extends Controller
 {
-    public ?string  $search = '';
-    public ?string  $category_id = '';
-    public ?string  $varified_only = '';
-    public ?string  $sort = '';
+    public ?string $search = '';
 
-    public function save_products(Request $request)
+    public ?string $category_id = '';
+
+    public ?string $varified_only = '';
+
+    public ?string $sort = '';
+
+    public function save_products(Request $request): JsonResponse
     {
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json([
                 'success' => false,
                 'message' => 'User not authenticated.',
             ], 401);
         }
-        if (!$request->input('category_id')) {
+        if (! $user->client_id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Choose a business account before saving products.',
+            ], 409);
+        }
+
+        $request->validate([
+            'available_stock' => ['prohibited'],
+            'sold' => ['prohibited'],
+        ]);
+
+        if (! $request->input('category_id')) {
             return response()->json([
                 'success' => false,
                 'message' => 'error.',
@@ -44,18 +58,29 @@ class ProductController extends Controller
         $productId = $request->input('id');
         $product = null;
 
-        if (!empty($productId)) {
-            $product = Product::find(get_id((string) $productId, 'product'));
-        }
-        $is_edit = false;
+        if (filled($productId)) {
+            $resolvedProductId = is_numeric($productId)
+                ? (int) $productId
+                : get_id(ltrim((string) $productId, '#'), 'product');
+            $product = $resolvedProductId > 0
+                ? Product::query()->where('client_id', $user->client_id)->find($resolvedProductId)
+                : null;
 
-        if (!$product) {
-            $product = new Product();
-            $is_edit = true;
+            if (! $product) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Product not found in the active business account.',
+                ], 404);
+            }
         }
 
-        $product->client_id = $this->resolveRequestId($request->input('client_id'), 'client', $user->client_id);
-        $product->user_id = $this->resolveRequestId($request->input('user_id'), 'user', $user->id);
+        $isNewProduct = $product === null;
+        if ($isNewProduct) {
+            $product = new Product;
+        }
+
+        $product->client_id = $user->client_id;
+        $product->user_id = $user->id;
         $product->category_id = $request->input('category_id');
         $product->name = $request->input('name');
         $product->brand = $request->input('brand');
@@ -65,23 +90,23 @@ class ProductController extends Controller
         $product->stock_price = (float) ($request->input('stock_price', 0) ?? 0);
         $product->sale_price = (float) ($request->input('sale_price', 0) ?? 0);
         $product->real_price = (float) ($request->input('real_price', 0) ?? 0);
-        $product->available_stock = (float) ($request->input('available_stock', 0) ?? 0);
         $product->color = $request->input('color', '#ffffff') ?: '#ffffff';
         $product->size = $request->input('size', '');
         $product->si_unit = $request->input('si_unit', 'kg');
         $product->weight = (float) ($request->input('weight', 0) ?? 0);
         $product->status = $request->input('status', 'new');
         $product->is_livestock = (bool) $request->input('is_livestock', false);
-        $product->sold = (int) ($request->input('sold', 0) ?? 0);
-        $product->type =  ProductType::ITEM->value; //$request->input('type', ProductType::ITEM->value);
+        $product->type = ProductType::ITEM->value; // $request->input('type', ProductType::ITEM->value);
         $product->min_stock_value = (float) ($request->input('min_stock_value', 0) ?? 0);
         $product->has_reminder = (bool) $request->input('has_reminder', false);
         $product->is_non_stock_item = (bool) $request->input('is_non_stock_item', false);
         $product->is_recipe = (bool) $request->input('is_recipe', false);
         $product->is_index_able = (bool) $request->input('is_index_able', true);
 
-        if ($is_edit) {
-            $product->global_key = str_replace('-', '', str_replace(' ', '', str_replace(':', '', uniqid() . now())));
+        if ($isNewProduct) {
+            $product->global_key = str_replace('-', '', str_replace(' ', '', str_replace(':', '', uniqid().now())));
+            $product->available_stock = 0;
+            $product->sold = 0;
         }
 
         $product->save();
@@ -91,7 +116,7 @@ class ProductController extends Controller
             'message' => $product->wasRecentlyCreated ? 'Product Created Successfully.' : 'Product Updated Successfully.',
             'product' => [
                 'id' => make_uuid($product->id, 'product'),
-                'uuid' => '#' . make_uuid($product->id, 'product'),
+                'uuid' => '#'.make_uuid($product->id, 'product'),
                 'name' => $product->name,
                 'brand' => $product->brand,
                 'sub_title' => $product->sub_title,
@@ -129,14 +154,14 @@ class ProductController extends Controller
 
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json([
                 'success' => false,
                 'message' => 'User not authenticated.',
             ], 401);
         }
         $product = Product::find(get_id($uuid, 'product'));
-        if (!$product) {
+        if (! $product) {
             return response()->json([
                 'success' => false,
                 'message' => 'Product not found.',
@@ -150,6 +175,7 @@ class ProductController extends Controller
         }
 
         $product->delete();
+
         return response()->json([
             'success' => true,
             'message' => 'Product Deleted Successfull.',
@@ -165,21 +191,21 @@ class ProductController extends Controller
             'variant_id' => 'nullable|string',
         ]);
         $variant_id = $request->input('variant_id', null);
-        if (!$request->hasFile('files')) {
+        if (! $request->hasFile('files')) {
             return response()->json(['message' => 'No files uploaded.'], 422);
         }
         $user = $request->user();
 
         $client = $user->client;
 
-        if (!$user) {
+        if (! $user) {
             return response()->json([
                 'success' => false,
                 'message' => 'User not authenticated.',
             ], 401);
         }
         $product = Product::find(get_id($uuid, 'product'));
-        if (!$product) {
+        if (! $product) {
             return response()->json([
                 'success' => false,
                 'message' => 'Product not found.',
@@ -195,13 +221,13 @@ class ProductController extends Controller
         try {
 
             // 🔹 Resolve folder once
-            $folder_id = fileSystemItem::where('type', 'folder')
+            $folder_id = FileSystemItem::where('type', 'folder')
                 ->where('owner_id', $client->owner->id)
                 ->where('name', 'Business')
                 ->value('id');
 
-            if (!$folder_id) {
-                throw new \Exception('Business folder not found for client owner ID: ' . $client->owner->id);
+            if (! $folder_id) {
+                throw new \Exception('Business folder not found for client owner ID: '.$client->owner->id);
             }
 
             // 🔹 Resolve base URL once
@@ -234,16 +260,15 @@ class ProductController extends Controller
 
                 $base = (url('/') === 'http://127.0.0.1' ? 'http' : $scheme) . '://' . $netloc;
             }
-
              */
-            $base = (!empty($host_data['domain']))
+            $base = (! empty($host_data['domain']))
                 ? (str_starts_with($host_data['domain'], 'http')
                     ? $host_data['domain']
-                    : 'https://' . $host_data['domain'])
+                    : 'https://'.$host_data['domain'])
                 : url('/');
             if (url('/') === 'http://127.0.0.1') {
 
-                $base = url('/') . '8080';
+                $base = url('/').'8080';
             }
             $base = 'https://api.almaxcloud.com';
 
@@ -254,20 +279,20 @@ class ProductController extends Controller
                     // 🔒 Lock client row for safe quota update
                     $lockedClient = Client::where('id', $client->id)->lockForUpdate()->first();
 
-                    $mime         = $file->getMimeType();
+                    $mime = $file->getMimeType();
                     $originalName = $file->getClientOriginalName();
                     $originalSize = $file->getSize();
 
                     // Generate file name & folder
                     $filename = Str::random(16);
                     $extension = str_starts_with($mime, 'image/') ? 'jpg' : $file->getClientOriginalExtension();
-                    $filename .= '.' . $extension;
+                    $filename .= '.'.$extension;
 
-                    $relativePath = 'files/' . $user->id . '/' . $filename;
-                    $fullStoragePath = storage_path('app/public/' . $relativePath);
+                    $relativePath = 'files/'.$user->id.'/'.$filename;
+                    $fullStoragePath = storage_path('app/public/'.$relativePath);
 
                     // Ensure folder exists
-                    if (!file_exists(dirname($fullStoragePath))) {
+                    if (! file_exists(dirname($fullStoragePath))) {
                         mkdir(dirname($fullStoragePath), 0755, true);
                     }
 
@@ -284,36 +309,37 @@ class ProductController extends Controller
                         $finalSize = filesize($fullStoragePath);
                     } else {
                         // fallback: just store directly
-                        $stored = $file->storeAs('files/' . $user->id, $filename, 'public');
+                        $stored = $file->storeAs('files/'.$user->id, $filename, 'public');
                         $finalSize = Storage::disk('public')->size($relativePath);
                     }
                     // ❗ REAL quota enforcement
                     if ($lockedClient->used_disk_size + $finalSize > $lockedClient->disk_size) {
                         Storage::disk('public')->delete($relativePath); // rollback stored file
                         alert_error("Storage limit exceeded. File '{$originalName}' was not uploaded.");
+
                         return;
                     }
                     // 🌐 Build URL
-                    $full_path = rtrim($base, '/') . '/storage/' . ltrim($relativePath, '/');
+                    $full_path = rtrim($base, '/').'/storage/'.ltrim($relativePath, '/');
 
                     // 💾 Save file record
                     $fileSystemItem = FileSystemItem::create([
-                        'name'         => $this->getUniqueFileName($originalName, $folder_id, $client->owner->id),
-                        'path'         => $folder_id,
-                        'type'         => 'file',
-                        'parent_id'    => $folder_id,
-                        'owner_id'     => $user->id,
-                        'mime_type'    => $mime,
-                        'size'         => $finalSize,
-                        'disk'         => 'public',
+                        'name' => $this->getUniqueFileName($originalName, $folder_id, $client->owner->id),
+                        'path' => $folder_id,
+                        'type' => 'file',
+                        'parent_id' => $folder_id,
+                        'owner_id' => $user->id,
+                        'mime_type' => $mime,
+                        'size' => $finalSize,
+                        'disk' => 'public',
                         'storage_path' => $full_path,
-                        'hash'         => hash_file('md5', $file->getRealPath()),
+                        'hash' => hash_file('md5', $file->getRealPath()),
                     ]);
 
                     // 🔗 Attach to product
                     ProductMedia::create([
-                        'product_id'          => $product->id,
-                        'variant_id'           => $variant_id,
+                        'product_id' => $product->id,
+                        'variant_id' => $variant_id,
                         'file_system_item_id' => $fileSystemItem->id,
                     ]);
 
@@ -324,7 +350,6 @@ class ProductController extends Controller
             if (($request->input('redirect_url'))) {
                 return redirect($request->input('redirect_url'), 302);
             }
-
 
             return response()->json([
                 'success' => true,
@@ -337,9 +362,10 @@ class ProductController extends Controller
             if (($request->input('redirect_url'))) {
                 return redirect($request->input('redirect_url'), 500);
             }
+
             return response()->json([
                 'success' => false,
-                'message' => 'Somethings whent wrong: ' . $e->getMessage(),
+                'message' => 'Somethings whent wrong: '.$e->getMessage(),
             ], 500);
         }
     }
@@ -358,28 +384,29 @@ class ProductController extends Controller
             ->where('name', $name)
             ->exists()
         ) {
-            $name = $baseName . " ($counter)" . ($extension ? ".$extension" : '');
+            $name = $baseName." ($counter)".($extension ? ".$extension" : '');
             $counter++;
         }
 
         return $name;
     }
+
     public function find_product(Request $request, string $uuid)
     {
 
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json([
                 'success' => false,
                 'message' => 'User not authenticated.',
             ], 401);
         }
         $product = Product::find(get_id($uuid, 'product'));
-        if (!$product) {
+        if (! $product) {
             return response()->json([
                 'success' => false,
-                'message' => 'Product not found.' . $uuid
+                'message' => 'Product not found.'.$uuid,
 
             ], 404);
         }
@@ -394,52 +421,53 @@ class ProductController extends Controller
             'success' => true,
             'message' => 'Product Found Successfull.',
             'product' => [
-                'id'                        => make_uuid($product->id, 'product'),
-                'uuid'                      => '#' . make_uuid($product->id, 'product'),
-                'name'                      => $product->name,
-                'brand'                     => $product->brand,
-                'sub_title'                 => $product->sub_title,
-                'sold'                      => $product->sold,
-                'image_url'                 => $product->images->first()?->storage_path,
-                'emoji'                     => $product->emoji ?: '📦',
-                'color'                     => $product->color ?: '#6B7280',
-                'sale_price'                => $product->sale_price,
-                'available_stock'           => $product->is_non_stock_item ? 9999 : $product->available_stock,
-                'category_id'               => $product->category ? $product->category?->id : null,
-                'category'                  => $product->category?->title,
-                'discount'                  => $product->discount,
-                'margin'                    => $product->margin,
+                'id' => make_uuid($product->id, 'product'),
+                'uuid' => '#'.make_uuid($product->id, 'product'),
+                'name' => $product->name,
+                'brand' => $product->brand,
+                'sub_title' => $product->sub_title,
+                'sold' => $product->sold,
+                'image_url' => $product->images->first()?->storage_path,
+                'emoji' => $product->emoji ?: '📦',
+                'color' => $product->color ?: '#6B7280',
+                'sale_price' => $product->sale_price,
+                'available_stock' => $product->is_non_stock_item ? 9999 : $product->available_stock,
+                'category_id' => $product->category ? $product->category?->id : null,
+                'category' => $product->category?->title,
+                'discount' => $product->discount,
+                'margin' => $product->margin,
 
                 'labels' => $product->labels
                     ->map(
-                        fn($label) => [
-                            'id'            => $label->id,
-                            'status'        => $label->status,
-                            'uuid'          => '#' . make_uuid($label->id, 'label'),
+                        fn ($label) => [
+                            'id' => $label->id,
+                            'status' => $label->status,
+                            'uuid' => '#'.make_uuid($label->id, 'label'),
                         ],
                     )
                     ->values(),
                 'sale_units' => $product->sale_units
                     ->map(
-                        fn($sale_unit) => [
-                            'quantity'      => $sale_unit->quantity,
-                            'label'         => $sale_unit->label,
-                            'price'         => $sale_unit->price,
-                            'code'          => $sale_unit->code,
+                        fn ($sale_unit) => [
+                            'quantity' => $sale_unit->quantity,
+                            'label' => $sale_unit->label,
+                            'price' => $sale_unit->price,
+                            'code' => $sale_unit->code,
                         ]
                     )
-                    ->values()
+                    ->values(),
             ],
 
         ], 200);
     }
+
     public function get_my_products(Request $request, string $uuid)
     {
 
         $client = Client::where('id', get_id($uuid, 'client'))->first();
         $user = $request->user();
 
-        if (!$client) {
+        if (! $client) {
             return response()->json([
                 'success' => false,
                 'message' => 'Unauthenticated.',
@@ -457,18 +485,18 @@ class ProductController extends Controller
         $products = Product::query()
 
             ->where(function ($query) {
-                $query->where('name',           'like', "%{$this->search}%")
-                    ->orWhere('brand',          'like', "%{$this->search}%")
-                    ->orWhere('sub_title',      'like', "%{$this->search}%")
-                    ->orWhere('description',    'like', "%{$this->search}%");
+                $query->where('name', 'like', "%{$this->search}%")
+                    ->orWhere('brand', 'like', "%{$this->search}%")
+                    ->orWhere('sub_title', 'like', "%{$this->search}%")
+                    ->orWhere('description', 'like', "%{$this->search}%");
             })
             ->where('client_id', $client->id)
 
-            ->when($this->category_id ? read($this->category_id) : $this->category_id,      fn($query) => $query->where('category_id', $this->category_id ? read($this->category_id) : $this->category_id))
-            ->when($this->sort === 'latest',    fn($query) => $query->latest())
-            ->when($this->sort === 'oldest',    fn($query) => $query->oldest())
-            ->when($this->sort === 'low',       fn($query) => $query->orderBy('sale_price', 'asc'))
-            ->when($this->sort === 'high',      fn($query) => $query->orderBy('sale_price', 'desc'))
+            ->when($this->category_id ? read($this->category_id) : $this->category_id, fn ($query) => $query->where('category_id', $this->category_id ? read($this->category_id) : $this->category_id))
+            ->when($this->sort === 'latest', fn ($query) => $query->latest())
+            ->when($this->sort === 'oldest', fn ($query) => $query->oldest())
+            ->when($this->sort === 'low', fn ($query) => $query->orderBy('sale_price', 'asc'))
+            ->when($this->sort === 'high', fn ($query) => $query->orderBy('sale_price', 'desc'))
             ->get();
 
         $categories = ProductCategory::where('client_id', $client->id)
@@ -481,51 +509,52 @@ class ProductController extends Controller
             [
                 'success' => true,
                 'products' => $products->map(
-                    fn($p) => [
-                        'id'                        => make_uuid($p->id, 'product'),
-                        'uuid'                      => '#' . make_uuid($p->id, 'product'),
-                        'name'                      => $p->name,
-                        'brand'                     => $p->brand,
-                        'sub_title'                 => $p->sub_title,
-                        'description'               => $p->description,
-                        'sold'                      => $p->sold,
-                        'image_url'                 => $p->images->first()?->storage_path,
-                        'emoji'                     => $p->emoji ?: '📦',
-                        'color'                     => $p->color ?: '#6B7280',
-                        'sale_price'                => $p->sale_price,
-                        'price'                     => $p->sale_price,
-                        'available_stock'           => $p->is_non_stock_item ? 9999 : $p->available_stock,
-                        'category'                  => $p->category?->title,
-                        'category_id'               => $p->category ? $p->category?->id : null,
-                        'discount'                  => $p->discount,
-                        'margin'                    => $request->user() ? $p->margin : 0,
-                        'ingredients'               => isset($p->meta['ingredients']) ? $p->meta['ingredients'] : [],
+                    fn ($p) => [
+                        'id' => make_uuid($p->id, 'product'),
+                        'uuid' => '#'.make_uuid($p->id, 'product'),
+                        'name' => $p->name,
+                        'brand' => $p->brand,
+                        'sub_title' => $p->sub_title,
+                        'description' => $p->description,
+                        'sold' => $p->sold,
+                        'image_url' => $p->images->first()?->storage_path,
+                        'emoji' => $p->emoji ?: '📦',
+                        'color' => $p->color ?: '#6B7280',
+                        'sale_price' => $p->sale_price,
+                        'price' => $p->sale_price,
+                        'available_stock' => $p->is_non_stock_item ? 9999 : $p->available_stock,
+                        'category' => $p->category?->title,
+                        'category_id' => $p->category ? $p->category?->id : null,
+                        'discount' => $p->discount,
+                        'margin' => $request->user() ? $p->margin : 0,
+                        'ingredients' => isset($p->meta['ingredients']) ? $p->meta['ingredients'] : [],
 
                         'labels' => $p->labels
                             ->map(
-                                fn($label) => [
-                                    'id'            => $label->id,
-                                    'status'        => $label->status,
-                                    'uuid'          => '#' . make_uuid($label->id, 'label'),
+                                fn ($label) => [
+                                    'id' => $label->id,
+                                    'status' => $label->status,
+                                    'uuid' => '#'.make_uuid($label->id, 'label'),
                                 ],
                             )
                             ->values(),
                         'sale_units' => $p->sale_units
                             ->map(
-                                fn($sale_unit) => [
-                                    'quantity'      => $sale_unit->quantity,
-                                    'label'         => $sale_unit->label,
-                                    'price'         => $sale_unit->price,
-                                    'code'          => $sale_unit->code,
+                                fn ($sale_unit) => [
+                                    'quantity' => $sale_unit->quantity,
+                                    'label' => $sale_unit->label,
+                                    'price' => $sale_unit->price,
+                                    'code' => $sale_unit->code,
                                 ]
                             )
-                            ->values()
+                            ->values(),
                     ],
                 ),
                 'categories' => $categories,
             ]
         );
     }
+
     public function get_all_products()
     {
 
@@ -534,25 +563,24 @@ class ProductController extends Controller
 
             ->whereHas('images')
             ->where(function ($query) {
-                $query->where('name',           'like', "%{$this->search}%")
-                    ->orWhere('brand',          'like', "%{$this->search}%")
-                    ->orWhere('sub_title',      'like', "%{$this->search}%")
-                    ->orWhere('description',    'like', "%{$this->search}%");
+                $query->where('name', 'like', "%{$this->search}%")
+                    ->orWhere('brand', 'like', "%{$this->search}%")
+                    ->orWhere('sub_title', 'like', "%{$this->search}%")
+                    ->orWhere('description', 'like', "%{$this->search}%");
             })
             ->when(
                 $this->sort === 'recommended',
-                fn($q) =>
-                $q->whereHas('likes', fn($like) => $like->where('user_id', auth()?->user()?->id))
+                fn ($q) => $q->whereHas('likes', fn ($like) => $like->where('user_id', auth()?->user()?->id))
             )
 
             // ->when(_get_host()['save_as_gateway'] == false, fn($query) => $query->where('client_id', get_id(_get_host()['uuid'], 'client')))
             // ->when(_get_host()['save_as_gateway'] == true, fn($query) => $query->whereHas('client',    fn($q) => $q->where('use_almax_gateways', true)->orWhere('client_id', get_id(_get_host()['uuid'], 'client'))))
-            ->when($this->category_id ? read($this->category_id) : $this->category_id,      fn($query) => $query->where('category_id', $this->category_id ? read($this->category_id) : $this->category_id))
-            ->when($this->varified_only,        fn($query) => $query->whereHas('client',    fn($q) => $q->where('is_verified', true)))
-            ->when($this->sort === 'latest',    fn($query) => $query->latest())
-            ->when($this->sort === 'oldest',    fn($query) => $query->oldest())
-            ->when($this->sort === 'low',       fn($query) => $query->orderBy('sale_price', 'asc'))
-            ->when($this->sort === 'high',      fn($query) => $query->orderBy('sale_price', 'desc'))
+            ->when($this->category_id ? read($this->category_id) : $this->category_id, fn ($query) => $query->where('category_id', $this->category_id ? read($this->category_id) : $this->category_id))
+            ->when($this->varified_only, fn ($query) => $query->whereHas('client', fn ($q) => $q->where('is_verified', true)))
+            ->when($this->sort === 'latest', fn ($query) => $query->latest())
+            ->when($this->sort === 'oldest', fn ($query) => $query->oldest())
+            ->when($this->sort === 'low', fn ($query) => $query->orderBy('sale_price', 'asc'))
+            ->when($this->sort === 'high', fn ($query) => $query->orderBy('sale_price', 'desc'))
             ->get();
 
         $categories = ProductCategory::where('status', 'active')->orderBy('title')->get();
@@ -571,54 +599,55 @@ class ProductController extends Controller
             [
                 'success' => true,
                 'products' => $products->map(
-                    fn($p) => [
-                        'id'                        => make_uuid($p->id, 'product'),
-                        'uuid'                      => '#' . make_uuid($p->id, 'product'),
-                        'name'                      => $p->name,
-                        'brand'                     => $p->brand,
-                        'sub_title'                 => $p->sub_title,
-                        'sold'                      => $p->sold,
-                        'image_url'                 => $p->images->first()?->storage_path,
-                        'emoji'                     => $p->emoji ?: '📦',
-                        'color'                     => $p->color ?: '#6B7280',
-                        'sale_price'                => $p->sale_price,
-                        'available_stock'           => $p->is_non_stock_item ? 9999 : $p->available_stock,
-                        'category'                  => $p->category?->title,
-                        'category_id'               => $p->category ? $p->category?->id : null,
-                        'discount'                  => $p->discount,
-                        'margin'                    => $p->margin,
+                    fn ($p) => [
+                        'id' => make_uuid($p->id, 'product'),
+                        'uuid' => '#'.make_uuid($p->id, 'product'),
+                        'name' => $p->name,
+                        'brand' => $p->brand,
+                        'sub_title' => $p->sub_title,
+                        'sold' => $p->sold,
+                        'image_url' => $p->images->first()?->storage_path,
+                        'emoji' => $p->emoji ?: '📦',
+                        'color' => $p->color ?: '#6B7280',
+                        'sale_price' => $p->sale_price,
+                        'available_stock' => $p->is_non_stock_item ? 9999 : $p->available_stock,
+                        'category' => $p->category?->title,
+                        'category_id' => $p->category ? $p->category?->id : null,
+                        'discount' => $p->discount,
+                        'margin' => $p->margin,
 
                         // IMPORTANT
                         'labels' => $p->labels
                             ->map(
-                                fn($label) => [
-                                    'id'            => $label->id,
-                                    'status'        => $label->status,
-                                    'uuid'          => '#' . make_uuid($label->id, 'label'),
+                                fn ($label) => [
+                                    'id' => $label->id,
+                                    'status' => $label->status,
+                                    'uuid' => '#'.make_uuid($label->id, 'label'),
                                 ],
                             )
                             ->values(),
                         'sale_units' => $p->sale_units
                             ->map(
-                                fn($sale_unit) => [
-                                    'quantity'      => $sale_unit->quantity,
-                                    'label'         => $sale_unit->label,
-                                    'price'         => $sale_unit->price,
-                                    'code'          => $sale_unit->code,
+                                fn ($sale_unit) => [
+                                    'quantity' => $sale_unit->quantity,
+                                    'label' => $sale_unit->label,
+                                    'price' => $sale_unit->price,
+                                    'code' => $sale_unit->code,
                                 ]
                             )
-                            ->values()
+                            ->values(),
                     ],
                 ),
                 'categories' => $categories,
             ]
         );
     }
+
     public function label_printer(Request $request, $list, $theme, $grid_size, $page_size)
     {
         // auth required
         $user = $request->user();
-        if (!$user) {
+        if (! $user) {
             abort(401, 'Unauthorized');
         }
 
@@ -627,15 +656,15 @@ class ProductController extends Controller
         $allowedGrids = ['2x8', '4x8', '5x12'];
         $allowedPages = ['A4'];
 
-        if (!in_array($theme, $allowedThemes)) {
+        if (! in_array($theme, $allowedThemes)) {
             abort(400, 'Invalid theme');
         }
 
-        if (!in_array($grid_size, $allowedGrids)) {
+        if (! in_array($grid_size, $allowedGrids)) {
             abort(400, 'Invalid grid size');
         }
 
-        if (!in_array($page_size, $allowedPages)) {
+        if (! in_array($page_size, $allowedPages)) {
             abort(400, 'Invalid page size');
         }
 
@@ -647,7 +676,7 @@ class ProductController extends Controller
         }
 
         // load products with labels
-        $products = \App\Models\Product::with(['labels'])
+        $products = Product::with(['labels'])
             ->whereIn('id', $productIds)
             ->get();
 
@@ -658,10 +687,9 @@ class ProductController extends Controller
                 return [
                     'product_id' => $product->id,
                     'product_name' => $product->name,
-                    'qr_key' =>
-                    'https://almaxcloud.com/xp?' .
-                        'p=' . make_uuid($product->id, 'product') . ($product->client->use_strict_sales_via_qr_code ? ('&l=' . ($label ? make_uuid($label->id, 'label') : '')) : ''),
-                    'serial_number' => _app('call') . ':' . $product->client->telephone,
+                    'qr_key' => 'https://almaxcloud.com/xp?'.
+                        'p='.make_uuid($product->id, 'product').($product->client->use_strict_sales_via_qr_code ? ('&l='.($label ? make_uuid($label->id, 'label') : '')) : ''),
+                    'serial_number' => _app('call').':'.$product->client->telephone,
                     'status' => $label->status,
                     'logo' => $product->client->logo ?? null,
                     'client' => $product->client->name ?? 'Core-X',
@@ -678,12 +706,13 @@ class ProductController extends Controller
             'labels' => $labels,
         ]);
     }
+
     private function parseLabelList($list)
     {
         if ($list === 'all') {
-            return \App\Models\Product::pluck('id')->toArray();
+            return Product::pluck('id')->toArray();
         } else {
-            return \App\Models\Product::where('id', get_id($list))->pluck('id')->toArray();
+            return Product::where('id', get_id($list))->pluck('id')->toArray();
         }
     }
 }

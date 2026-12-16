@@ -5,11 +5,11 @@ namespace App\Models;
 use App\Enums\ProductStatus;
 use App\Enums\ProductType;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\HasMany;
-use PhpOffice\PhpSpreadsheet\Calculation\Statistical\Distributions\F;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Product extends Model
 {
+    use SoftDeletes;
 
     // Define fillable fields
     protected $fillable = [
@@ -36,6 +36,7 @@ class Product extends Model
         'sold',
         'type',
         'global_key',
+        'sku',
         'min_stock_value',
         'has_reminder',
 
@@ -46,14 +47,20 @@ class Product extends Model
     ];
 
     protected $casts = [
-        'is_livestock'          => 'boolean',
-        'discount'              => 'float',
-        'stock_price'           => 'float',
-        'sale_price'            => 'float',
-        'real_price'            => 'float',
-        'available_stock'       => 'float',
-        'status'                => ProductStatus::class,
-        'type'                  => ProductType::class,
+        'is_livestock' => 'boolean',
+        'discount' => 'float',
+        'stock_price' => 'float',
+        'sale_price' => 'float',
+        'real_price' => 'float',
+        'available_stock' => 'float',
+        'status' => ProductStatus::class,
+        'type' => ProductType::class,
+        'has_reminder' => 'boolean',
+        'is_non_stock_item' => 'boolean',
+        'is_recipe' => 'boolean',
+        'is_index_able' => 'boolean',
+        'min_stock_value' => 'integer',
+        'meta' => 'array',
     ];
 
     /**
@@ -99,6 +106,7 @@ class Product extends Model
     {
         return $this->hasMany(ProductVariant::class);
     }
+
     /**
      * Relationship with the ProductVariant model (a product can have many variants).
      */
@@ -124,6 +132,7 @@ class Product extends Model
             'file_system_item_id'
         );
     }
+
     // Addons where this product is the base
     public function addons()
     {
@@ -135,6 +144,7 @@ class Product extends Model
     {
         return $this->hasMany(Addon::class, 'addon_product_id');
     }
+
     // Get the total number of sold products
     public function get_total_sold(): int
     {
@@ -142,20 +152,22 @@ class Product extends Model
         if (($this->type->value ?? '') == ProductType::ITEM->value) {
             $sold += (int) $this->variants()->sum('sold');
         }
+
         return $sold;
     }
-
 
     // Get the total number of available products
     public function get_total_available_stock()
     {
         return (int) $this->available_stock + $this->variants()->sum('available_stock');
     }
+
     // Get the total number of products
     public function getTotalProductsAttribute()
     {
         return $this->total_available + $this->total_sold;
     }
+
     // Get all the labels for this product
     // This includes labels for the product itself and for all its variants
     public function labels()
@@ -168,6 +180,7 @@ class Product extends Model
     {
         return $this->hasMany(Sale::class);
     }
+
     public function total_sales()
     {
         return $this->hasMany(Sale::class)->sum('total');

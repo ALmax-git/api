@@ -6,7 +6,6 @@ use Illuminate\Database\Eloquent\Model;
 
 class CalendarEvent extends Model
 {
-
     protected $fillable = [
         'title',
         'url',
@@ -14,10 +13,10 @@ class CalendarEvent extends Model
         'end',
         'user_id',
         'client_id',
-        'status', # ['pending', 'completed']
-        'type', # ['meeting', 'reminder' 'event', 'task']
-        'visibility',  # ['public', 'private', 'internal']
-        'background',  # Default color for the event
+        'status', // ['pending', 'completed']
+        'type', // ['meeting', 'reminder' 'event', 'task']
+        'visibility',  // ['public', 'private']
+        'background',  // Default color for the event
     ];
 
     protected $casts = [

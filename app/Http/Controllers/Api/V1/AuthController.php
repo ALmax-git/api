@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Actions\Fortify\PasswordValidationRules;
 use App\Enums\BotStatus;
 use App\Enums\BranchStatus;
+use App\Enums\DomainStatus;
 use App\Enums\FacilityStatus;
 use App\Enums\FacilityType;
 use App\Http\Controllers\Controller;
@@ -32,8 +33,8 @@ use Laravel\Jetstream\Jetstream;
 
 class AuthController extends Controller
 {
-
     use PasswordValidationRules;
+
     public function register_user(Request $request)
     {
         $request->validate(
@@ -46,11 +47,10 @@ class AuthController extends Controller
             ]
         );
 
-
         $xnamespace = $request->header('Xsource');
         $xapp = XApp::where('name', $xnamespace)->first();
 
-        if (!$xapp) {
+        if (! $xapp || $xapp->status !== 'published') {
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid namespace.',
@@ -58,9 +58,17 @@ class AuthController extends Controller
             ], 419);
         }
 
+        if ($xapp->is_system && $xapp->name !== 'com.almaxcloud.corex') {
+            return response()->json([
+                'success' => false,
+                'message' => 'New accounts can only be created through Core X.',
+                'data' => ['xnamespace' => $xnamespace],
+            ], 403);
+        }
+
         $xsource = $request->header('xsource');
-        $client = get_client_namespace($xsource);
-        if (!$client) {
+        $client = $xapp->is_system ? null : get_client_namespace($xsource);
+        if (! $xapp->is_system && ! $client) {
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid namespace.',
@@ -70,14 +78,14 @@ class AuthController extends Controller
 
         $user = User::create(
             [
-                'username'      => uniqid('alx_'),
-                'name'          => $request->name,
-                'email'         => $request->email,
-                'password'      => Hash::make($request->password),
-                'client_id'     => $client->id
+                'username' => uniqid('alx_'),
+                'name' => $request->name,
+                'email' => $request->email,
+                'password' => Hash::make($request->password),
+                'client_id' => $client?->id,
             ]
         );
-        //referral 
+        // referral
         if (isset($request->ref) || isset($_GET['ref'])) {
             $ref = $request->ref ?? $_GET['ref'];
             // if ref start with @
@@ -89,9 +97,9 @@ class AuthController extends Controller
                     $_ref = substr($ref, 1);
                     $target_user = User::find(get_id($_ref, 'user'))->first();
                     $target_user->set_meta('referrals[]', [
-                        'code'   => '@123abc',
+                        'code' => '@123abc',
                         'target' => '@456def',
-                        'date'   => now()->toISOString(),
+                        'date' => now()->toISOString(),
                         'source' => 'invitation',
                     ]);
                 } catch (Exception $e) {
@@ -111,81 +119,132 @@ class AuthController extends Controller
             'message' => 'Authentication successful.',
             'data' => [
                 'user' => [
-                    'id'                    => make_uuid($user->id, 'user'),
-                    'client_id'             => make_uuid($user->client_id, 'client'),
-                    'name'                  => $user->name,
-                    'username'              => $user->username,
-                    'email'                 => $user->email,
-                    'first_name'            => $user->first_name,
-                    'surname'               => $user->surname,
-                    'last_name'             => $user->last_name,
-                    'phone_number'          => $user->phone_number,
-                    'country'               => $user->country?->name,
-                    'state'                 => $user->state?->name,
-                    'city'                  => $user->city?->name,
-                    'bio'                   => $user->bio,
-                    'profile_photo_url'     => $user->profile_photo_url ?? 'https://api.dicebear.com/10.x/planets/svg?seed=happy',
-                    'language'              => $user->language,
-                    'gender'                => $user->gender,
-                    'address'               => $user->address,
-                    'date_of_birth'         => $user->date_of_birth,
-                    'status'                => $user->status,
-                    'preferences'           => $user->preferences,
-                    'timezone'              => $user->timezone,
-                    'trust_score'           => $user->trust_score ?? 0,
-                    'has_pin'       => $user->pin ? true : false,
-                    'wallet'        => [
-                        'uuid'              => make_uuid($user->wallet?->id, 'wallet'),
-                        'label'             => $user->wallet?->label ?? null,
-                        'icon_url'          => $user->wallet?->icon_url ?? null,
-                        'address'           => $user->wallet?->address ?? null,
-                        'number'            => $user->wallet?->number ?? null,
-                        'locked_balance'    => $user->wallet?->locked_balance ?? 0,
-                        'balance'           => $user->wallet?->balance ?? 0,
+                    'id' => make_uuid($user->id, 'user'),
+                    'client_id' => $user->client_id ? make_uuid($user->client_id, 'client') : null,
+                    'name' => $user->name,
+                    'username' => $user->username,
+                    'email' => $user->email,
+                    'first_name' => $user->first_name,
+                    'surname' => $user->surname,
+                    'last_name' => $user->last_name,
+                    'phone_number' => $user->phone_number,
+                    'country' => $user->country?->name,
+                    'state' => $user->state?->name,
+                    'city' => $user->city?->name,
+                    'bio' => $user->bio,
+                    'profile_photo_url' => $user->profile_photo_url ?? 'https://api.dicebear.com/10.x/planets/svg?seed=happy',
+                    'language' => $user->language,
+                    'gender' => $user->gender,
+                    'address' => $user->address,
+                    'date_of_birth' => $user->date_of_birth,
+                    'status' => $user->status,
+                    'preferences' => $user->preferences,
+                    'timezone' => $user->timezone,
+                    'trust_score' => $user->trust_score ?? 0,
+                    'user_access' => user_access($user->id),
+                    'has_pin' => $user->pin ? true : false,
+                    'client' => [
+                        'name' => $user->client->name,
+                    ],
+                    'store' => ! $user->is_admin() ? null : [
+                        'name' => $user->client->name,
+                        'wallet' => [
+                            'uuid' => make_uuid($user->client->wallet?->id, 'wallet'),
+                            'label' => $user->client->wallet?->label ?? null,
+                            'icon_url' => $user->client->wallet?->icon_url ?? null,
+                            'address' => $user->client->wallet?->address ?? null,
+                            'number' => $user->client->wallet?->number ?? null,
+                            'locked_balance' => $user->client->wallet?->locked_balance ?? 0,
+                            'balance' => $user->client->wallet?->balance ?? 0,
+                            'available_balance' => $user->client->wallet?->available_balance ?? 0,
+                            'created_by' => $user->client->wallet?->created_by ?? null,
+                            'provider' => $user->client->wallet?->provider ?? 'com.almaxcloud.corex',
+                            'tag' => $user->client->wallet?->tag ?? null,
+                            'metadata' => $user->client->wallet?->metadata ?? null,
+                            'is_default' => $user->client->wallet?->is_default ?? null,
+                            'is_active' => $user->client->wallet?->is_active ?? null,
+                            'status' => $user->client->wallet?->status ?? null,
+                            'last_balance_sync' => $user->client->wallet?->last_balance_sync ?? null,
+                            'activated_at' => $user->client->wallet?->activated_at ?? null,
+                            'deactivated_at' => $user->client->wallet?->deactivated_at ?? null,
+                            'account_number' => $user->client->wallet?->account_number ?? null,
+                            'account_name' => $user->client->wallet?->account_name ?? null,
+                            'bank_id' => $user->client->wallet?->bank_id ?? null,
+                            'bank_name' => $user->client->wallet?->bank?->name ?? null,
+                            'assets' => $user->client->wallet?->assets->map(
+                                fn($asset) => [
+                                    'balance' => $asset->balance,
+                                    'address' => $asset->address,
+                                    'locked_balance' => $asset->locked_balance,
+                                    'pending_balance' => $asset->pending_balance,
+                                    'status' => $asset->status,
+                                    'type' => $asset->asset?->type,
+                                    'icon_url' => $asset->asset?->icon_url,
+                                    'label' => $asset->asset?->label,
+                                    'symbol' => $asset->asset?->symbol,
+                                    'is_verified' => $asset->asset?->is_verified,
+                                    'value' => $asset->asset?->value,
+                                    'code' => $asset->asset?->code,
+                                    'description' => $asset->asset?->description,
+                                    'is_active' => $asset->asset?->is_active,
+                                    'withdrawal_fee' => $asset->asset?->withdrawal_fee,
+                                    'network_fee' => $asset->asset?->network_fee,
+                                ]
+                            ),
+                        ],
+                    ],
+                    'wallet' => [
+                        'uuid' => make_uuid($user->wallet?->id, 'wallet'),
+                        'label' => $user->wallet?->label ?? null,
+                        'icon_url' => $user->wallet?->icon_url ?? null,
+                        'address' => $user->wallet?->address ?? null,
+                        'number' => $user->wallet?->number ?? null,
+                        'locked_balance' => $user->wallet?->locked_balance ?? 0,
+                        'balance' => $user->wallet?->balance ?? 0,
                         'available_balance' => $user->wallet?->available_balance ?? 0,
-                        'created_by'        => $user->wallet?->created_by ?? null,
-                        'provider'          => $user->wallet?->provider ?? 'com.almaxcloud.corex',
-                        'tag'               => $user->wallet?->tag ?? null,
-                        'metadata'          => $user->wallet?->metadata ?? null,
-                        'is_default'        => $user->wallet?->is_default ?? null,
-                        'is_active'         => $user->wallet?->is_active ?? null,
-                        'status'            => $user->wallet?->status ?? null,
+                        'created_by' => $user->wallet?->created_by ?? null,
+                        'provider' => $user->wallet?->provider ?? 'com.almaxcloud.corex',
+                        'tag' => $user->wallet?->tag ?? null,
+                        'metadata' => $user->wallet?->metadata ?? null,
+                        'is_default' => $user->wallet?->is_default ?? null,
+                        'is_active' => $user->wallet?->is_active ?? null,
+                        'status' => $user->wallet?->status ?? null,
                         'last_balance_sync' => $user->wallet?->last_balance_sync ?? null,
-                        'activated_at'      => $user->wallet?->activated_at ?? null,
-                        'deactivated_at'    => $user->wallet?->deactivated_at ?? null,
-                        'account_number'    => $user->wallet?->account_number ?? null,
-                        'account_name'      => $user->wallet?->account_name ?? null,
-                        'bank_id'           => $user->wallet?->bank_id ?? null,
-                        'bank_name'         => $user->wallet?->bank?->name ?? null,
-                        'assets'            => $user->wallet?->assets->map(
+                        'activated_at' => $user->wallet?->activated_at ?? null,
+                        'deactivated_at' => $user->wallet?->deactivated_at ?? null,
+                        'account_number' => $user->wallet?->account_number ?? null,
+                        'account_name' => $user->wallet?->account_name ?? null,
+                        'bank_id' => $user->wallet?->bank_id ?? null,
+                        'bank_name' => $user->wallet?->bank?->name ?? null,
+                        'assets' => $user->wallet?->assets->map(
                             fn($asset) => [
-                                'balance'           => $asset->balance,
-                                'address'           => $asset->address,
-                                'locked_balance'    => $asset->locked_balance,
-                                'pending_balance'   => $asset->pending_balance,
-                                'status'            => $asset->status,
-                                'type'              => $asset->asset?->type,
-                                'icon_url'          => $asset->asset?->icon_url,
-                                'label'             => $asset->asset?->label,
-                                'symbol'            => $asset->asset?->symbol,
-                                'is_verified'       => $asset->asset?->is_verified,
-                                'value'             => $asset->asset?->value,
-                                'code'              => $asset->asset?->code,
-                                'description'       => $asset->asset?->description,
-                                'is_active'         => $asset->asset?->is_active,
-                                'withdrawal_fee'    => $asset->asset?->withdrawal_fee,
-                                'network_fee'       => $asset->asset?->network_fee,
+                                'balance' => $asset->balance,
+                                'address' => $asset->address,
+                                'locked_balance' => $asset->locked_balance,
+                                'pending_balance' => $asset->pending_balance,
+                                'status' => $asset->status,
+                                'type' => $asset->asset?->type,
+                                'icon_url' => $asset->asset?->icon_url,
+                                'label' => $asset->asset?->label,
+                                'symbol' => $asset->asset?->symbol,
+                                'is_verified' => $asset->asset?->is_verified,
+                                'value' => $asset->asset?->value,
+                                'code' => $asset->asset?->code,
+                                'description' => $asset->asset?->description,
+                                'is_active' => $asset->asset?->is_active,
+                                'withdrawal_fee' => $asset->asset?->withdrawal_fee,
+                                'network_fee' => $asset->asset?->network_fee,
                             ]
-                        )
-                    ]
+                        ),
+                    ],
                 ],
-                'token' => $token->plainTextToken,
+                'token' => $request->bearerToken(),
                 'token_type' => 'Bearer',
-                'user_access' => user_access($user->id),
                 'issued_at' => now()->toIso8601String(),
             ],
         ], 200);
     }
+
     /**
      * Create a personal team for the user with default client.
      */
@@ -193,17 +252,17 @@ class AuthController extends Controller
     {
         $user->ownedTeams()->save(Team::forceCreate(
             [
-                'user_id'           => $user->id,
-                'name'              => explode(' ', $user->name, 2)[0] . "'s Team",
-                'personal_team'     => true,
+                'user_id' => $user->id,
+                'name' => explode(' ', $user->name, 2)[0] . "'s Team",
+                'personal_team' => true,
             ]
         ));
 
         UserClient::create(
             [
-                'user_id'           => $user->id,
-                'is_staff'          => false,
-                'client_id'         => $user->client_id,
+                'user_id' => $user->id,
+                'is_staff' => false,
+                'client_id' => $user->client_id,
             ]
         );
     }
@@ -211,16 +270,16 @@ class AuthController extends Controller
     public function create_user_pin(Request $request)
     {
         $validated = $request->validate([
-            'pin'         => ['required', 'digits_between:4,6'],
+            'pin' => ['required', 'digits_between:4,6'],
             'confirm_pin' => ['required', 'same:pin'],
         ]);
 
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json([
                 'success' => false,
-                'message' => 'Unauthenticated.'
+                'message' => 'Unauthenticated.',
             ], 401);
         }
 
@@ -229,7 +288,7 @@ class AuthController extends Controller
         ]);
 
         return response()->json([
-            'status'  => true,
+            'status' => true,
             'success' => true,
             'message' => 'PIN created successfully.',
         ]);
@@ -243,25 +302,97 @@ class AuthController extends Controller
 
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json([
                 'success' => false,
-                'message' => 'Unauthenticated.'
+                'message' => 'Unauthenticated.',
             ], 401);
         }
 
-        if (!$user->pin || !Hash::check($validated['pin'], $user->pin)) {
+        if (! $user->pin || ! Hash::check($validated['pin'], $user->pin)) {
             return response()->json([
-                'status'  => false,
+                'status' => false,
                 'success' => false,
                 'message' => 'Invalid PIN.',
             ], 422);
         }
 
         return response()->json([
-            'status'  => true,
+            'status' => true,
             'success' => true,
             'message' => 'PIN verified successfully.',
+        ]);
+    }
+
+    /**
+     * Verify a staff member's PIN for an active terminal under the signed-in client.
+     */
+    public function verify_staff_pin(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'staff_id' => ['required', 'string'],
+            'pin' => ['required', 'digits_between:4,6'],
+            'terminal_token' => ['required', 'string'],
+        ]);
+
+        $account = $request->user();
+        $clientId = $account?->client_id;
+
+        if (! $clientId) {
+            return response()->json([
+                'success' => false,
+                'message' => 'The signed-in account is not associated with a store.',
+            ], 403);
+        }
+
+        try {
+            $deviceKey = read($validated['terminal_token']);
+        } catch (\Throwable) {
+            $deviceKey = null;
+        }
+
+        $terminal = $deviceKey
+            ? Bot::query()
+            ->where('device_key', $deviceKey)
+            ->where('client_id', $clientId)
+            ->where('status', BotStatus::ACTIVE->value)
+            ->first()
+            : null;
+
+        if (! $terminal) {
+            return response()->json([
+                'success' => false,
+                'message' => 'The registered terminal is not active for this store.',
+            ], 403);
+        }
+
+        $staffId = get_id($validated['staff_id'], 'user');
+        $staff = $staffId === $account->id
+            ? $account
+            : User::query()
+            ->whereKey($staffId)
+            ->whereHas('user_clients', function ($query) use ($clientId) {
+                $query->where('client_id', $clientId)
+                    ->where('is_staff', true);
+            })
+            ->first();
+
+        if (! $staff || ! $staff->pin || ! Hash::check($validated['pin'], $staff->pin)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid staff PIN.',
+            ], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'status' => true,
+            'message' => 'Staff PIN verified successfully.',
+            'staff' => [
+                'id' => make_uuid($staff->id, 'user'),
+                'name' => $staff->name,
+                'email' => $staff->email,
+            ],
         ]);
     }
 
@@ -273,23 +404,23 @@ class AuthController extends Controller
 
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json([
                 'success' => false,
-                'message' => 'Unauthenticated.'
+                'message' => 'Unauthenticated.',
             ], 401);
         }
 
-        if (!Hash::check($validated['password'], $user->password)) {
+        if (! Hash::check($validated['password'], $user->password)) {
             return response()->json([
-                'status'  => false,
+                'status' => false,
                 'success' => false,
                 'message' => 'Invalid password.',
             ], 422);
         }
 
         return response()->json([
-            'status'  => true,
+            'status' => true,
             'success' => true,
             'message' => 'Password verified successfully.',
         ]);
@@ -299,11 +430,11 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json([
-                'status'  => false,
+                'status' => false,
                 'success' => false,
-                'message' => 'Unauthenticated.'
+                'message' => 'Unauthenticated.',
             ], 401);
         }
         $is_send = send_otp($user);
@@ -311,15 +442,16 @@ class AuthController extends Controller
         if ($is_send) {
             return response()->json([
                 'success' => true,
-                'message' => 'Sent Successfull.'
+                'message' => 'Sent Successfull.',
             ], 200);
         } else {
             return response()->json([
                 'success' => false,
-                'message' => 'Something When Wrong.'
+                'message' => 'Something When Wrong.',
             ], 401);
         }
     }
+
     public function verify_user_otp(Request $request)
     {
         $validated = $request->validate([
@@ -328,20 +460,20 @@ class AuthController extends Controller
 
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json([
-                'status'  => false,
+                'status' => false,
                 'success' => false,
-                'message' => 'Unauthenticated.'
+                'message' => 'Unauthenticated.',
             ], 401);
         }
 
         $key = "user_otp:{$user->id}";
         $otp = Cache::get($key);
 
-        if (!$otp || !Hash::check($validated['otp'], $otp)) {
+        if (! $otp || ! Hash::check($validated['otp'], $otp)) {
             return response()->json([
-                'status'  => false,
+                'status' => false,
                 'message' => 'Invalid or expired OTP.',
             ], 422);
         }
@@ -350,17 +482,17 @@ class AuthController extends Controller
         Cache::forget($key);
 
         return response()->json([
-            'status'  => true,
+            'status' => true,
             'success' => true,
             'message' => 'OTP verified successfully.',
         ]);
     }
 
-    public function email_device_activation(Request $request,  string $device_key)
+    public function email_device_activation(Request $request, string $device_key)
     {
         $bot = Bot::where('device_key', $device_key)->first();
 
-        if (!$bot) {
+        if (! $bot) {
             return response()->make(
                 "<!DOCTYPE html>
                 <html lang='en'>
@@ -449,21 +581,45 @@ class AuthController extends Controller
         );
     }
 
-    public function  app_data(Request $request, string $xnamespace): JsonResponse
+    public function app_data(Request $request, string $xnamespace): JsonResponse
     {
 
         // 1. Validate application namespace
         $xapp = XApp::where('name', $xnamespace)->first();
 
-        if (!$xapp) {
+        if (! $xapp || $xapp->status !== 'published') {
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid namespace.',
                 'data' => ['xnamespace' => $xnamespace],
             ], 419);
         }
+        if ($xapp->is_system) {
+            $developer = $xapp->developer;
+            if (! $developer || $developer->status?->value !== 'active') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'System app developer is unavailable.',
+                    'data' => ['xnamespace' => $xnamespace],
+                ], 503);
+            }
+
+            return response()->json([
+                'developer' => $developer->name,
+                'client_id' => null,
+                'client_name' => $developer->name,
+                'category_id' => $xapp->category_id,
+                'xnamespace' => $xapp->name,
+                'name' => $xapp->tagline,
+                'description' => $xapp->description,
+                'icon' => $xapp->icon_path,
+                'requires_consent' => $xapp->requires_consent,
+                'status' => $xapp->status,
+            ]);
+        }
+
         $client = get_client_namespace($xapp->name);
-        if (!$client || !$xapp) {
+        if (! $client) {
 
             return response()->json([
                 'success' => false,
@@ -485,17 +641,26 @@ class AuthController extends Controller
             'status' => $xapp->status,
         ]);
     }
+
     public function boot_xapp(Request $request, string $xnamespace): JsonResponse
     {
         // 1. Validate application namespace
         $xapp = XApp::where('name', $xnamespace)->first();
 
-        if (!$xapp) {
+        if (! $xapp) {
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid namespace.',
                 'data' => ['xnamespace' => $xnamespace],
             ], 404);
+        }
+
+        if ($xapp->status !== 'published') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Application is not published.',
+                'data' => ['xnamespace' => $xnamespace],
+            ], 403);
         }
 
         // 2. Retrieve the application authorization token
@@ -512,13 +677,12 @@ class AuthController extends Controller
             ->where('status', 'active')
             ->first();
 
-        if (!$developer) {
+        if (! $developer) {
             return response()->json([
                 'success' => false,
                 'message' => 'Application developer account is invalid or inactive.',
             ], 403);
         }
-
 
         $xAuth = null;
         if (auth()->check()) {
@@ -529,14 +693,14 @@ class AuthController extends Controller
         } else {
             $xAuth = XAppAuth::create([
                 'user_id' => null,
-                'x_app_id'  => $xapp->id,
-                'status'    => 'init',
-                'token'     => generate_wallet_address(0) . rand(999, 999999),
+                'x_app_id' => $xapp->id,
+                'status' => 'init',
+                'token' => generate_wallet_address(0) . rand(999, 999999),
             ]);
         }
-        // 3. Validate application 
+        // 3. Validate application
 
-        if (!$xAuth) {
+        if (! $xAuth) {
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid or inactive application token.',
@@ -558,12 +722,11 @@ class AuthController extends Controller
         ], 200);
     }
 
-
     public function profile(Request $request): JsonResponse
     {
         $user = $request->user();
 
-        if (!$user) {
+        if (! $user) {
             return response()->json([
                 'success' => false,
                 'message' => 'User not authenticated.',
@@ -573,69 +736,72 @@ class AuthController extends Controller
         return response()->json([
             'success' => true,
             'user' => [
-                'id'            => make_uuid($user->id, 'user'),
-                'uuid'          => make_uuid($user->id, 'user'),
-                'client_id'     => make_uuid($user->client_id, 'client'),
-                'name'          => $user->name,
-                'username'      => $user->username,
-                'email'         => $user->email,
-                'first_name'    => $user->first_name,
-                'surname'       => $user->surname,
-                'last_name'     => $user->last_name,
-                'phone_number'  => $user->phone_number,
-                'country'       => $user->country?->name,
-                'state'         => $user->state?->name,
-                'city'          => $user->city?->name,
-                'bio'           => $user->bio,
+                'id' => make_uuid($user->id, 'user'),
+                'uuid' => make_uuid($user->id, 'user'),
+                'client_id' => $user->client_id ? make_uuid($user->client_id, 'client') : null,
+                'name' => $user->name,
+                'username' => $user->username,
+                'email' => $user->email,
+                'first_name' => $user->first_name,
+                'surname' => $user->surname,
+                'last_name' => $user->last_name,
+                'phone_number' => $user->phone_number,
+                'country' => $user->country?->name,
+                'state' => $user->state?->name,
+                'city' => $user->city?->name,
+                'bio' => $user->bio,
                 'profile_photo_url' => $user->profile_photo_url ?? 'default.png',
-                'language'      => $user->language,
-                'gender'        => $user->gender,
-                'address'       => $user->address,
+                'language' => $user->language,
+                'gender' => $user->gender,
+                'address' => $user->address,
                 'date_of_birth' => $user->date_of_birth,
-                'status'        => $user->status,
-                'preferences'   => $user->preferences,
-                'timezone'      => $user->timezone,
-                'trust_score'   => $user->trust_score ?? 0,
-                'has_pin'       => $user->pin ? true : false,
-                'wallet'        => [
-                    'uuid'              => make_uuid($user->wallet?->id, 'wallet'),
-                    'label'             => $user->wallet?->label ?? null,
-                    'icon_url'          => $user->wallet?->icon_url ?? null,
-                    'address'           => $user->wallet?->address ?? null,
-                    'number'            => $user->wallet?->number ?? null,
-                    'locked_balance'    => $user->wallet?->locked_balance ?? 0,
-                    'balance'           => $user->wallet?->balance ?? 0,
+                'status' => $user->status,
+                'preferences' => $user->preferences,
+                'timezone' => $user->timezone,
+                'trust_score' => $user->trust_score ?? 0,
+                'has_pin' => $user->pin ? true : false,
+                'wallet' => [
+                    'uuid' => make_uuid($user->wallet?->id, 'wallet'),
+                    'label' => $user->wallet?->label ?? null,
+                    'icon_url' => $user->wallet?->icon_url ?? null,
+                    'address' => $user->wallet?->address ?? null,
+                    'number' => $user->wallet?->number ?? null,
+                    'locked_balance' => $user->wallet?->locked_balance ?? 0,
+                    'balance' => $user->wallet?->balance ?? 0,
                     'available_balance' => $user->wallet?->available_balance ?? 0,
                     'private_key_encrypted' => $user->wallet?->private_key_encrypted ?? null,
-                    'created_by'        => $user->wallet?->created_by ?? null,
-                    'provider'          => $user->wallet?->provider ?? null,
-                    'tag'               => $user->wallet?->tag ?? null,
-                    'metadata'          => $user->wallet?->metadata ?? null,
-                    'is_default'        => $user->wallet?->is_default ?? null,
-                    'is_active'         => $user->wallet?->is_active ?? null,
-                    'is_cold_storage'   => $user->wallet?->is_cold_storage ?? null,
-                    'status'            => $user->wallet?->status ?? null,
+                    'created_by' => $user->wallet?->created_by ?? null,
+                    'provider' => $user->wallet?->provider ?? null,
+                    'tag' => $user->wallet?->tag ?? null,
+                    'metadata' => $user->wallet?->metadata ?? null,
+                    'is_default' => $user->wallet?->is_default ?? null,
+                    'is_active' => $user->wallet?->is_active ?? null,
+                    'is_cold_storage' => $user->wallet?->is_cold_storage ?? null,
+                    'status' => $user->wallet?->status ?? null,
                     'last_balance_sync' => $user->wallet?->last_balance_sync ?? null,
-                    'activated_at'      => $user->wallet?->activated_at ?? null,
-                    'deactivated_at'    => $user->wallet?->deactivated_at ?? null,
-                    'pin'               => $user->wallet?->pin ?? null,
-                    'account_number'    => $user->wallet?->account_number ?? null,
-                    'account_name'      => $user->wallet?->account_name ?? null,
-                    'bank_id'           => $user->wallet?->bank_id ?? null,
-                    'bank_name'         => $user->wallet?->bank?->name ?? null,
-                ]
+                    'activated_at' => $user->wallet?->activated_at ?? null,
+                    'deactivated_at' => $user->wallet?->deactivated_at ?? null,
+                    'pin' => $user->wallet?->pin ?? null,
+                    'account_number' => $user->wallet?->account_number ?? null,
+                    'account_name' => $user->wallet?->account_name ?? null,
+                    'bank_id' => $user->wallet?->bank_id ?? null,
+                    'bank_name' => $user->wallet?->bank?->name ?? null,
+                ],
             ],
         ], 200);
     }
+
     public function clientConfig(Request $request): JsonResponse
     {
         $bot = Bot::where('device_key', $request->device_key)->first();
+
         return response()->json(
             [
-                ''
+                '',
             ]
         );
     }
+
     public function resolve(Request $request)
     {
         $namespace = $request->header('X-Namespace');
@@ -646,7 +812,7 @@ class AuthController extends Controller
             ->where('is_live', true)
             ->first();
 
-        if (!$domain) {
+        if (! $domain) {
             return response()->json([
                 'valid' => false,
                 'message' => 'Namespace not found or inactive.',
@@ -659,7 +825,7 @@ class AuthController extends Controller
         //     $domain
         // );
 
-        if ($domain->status->value  != \App\Enums\DomainStatus::ACTIVE->value) {
+        if ($domain->status->value != DomainStatus::ACTIVE->value) {
             return response()->json([
                 'valid' => false,
                 'message' => 'Node is not authorized or inactive.',
@@ -673,30 +839,44 @@ class AuthController extends Controller
             'node_id' => $nodeId,
         ]);
     }
+
     public function device_activation(Request $request): JsonResponse
     {
 
-        $bot  = Bot::where('device_key', read($request->terminal_token))->first();
-        if (!$bot) return response()->json(['status' => 419, 'success' => false, 'errow' => '98761']);
+        try {
+            $deviceKey = read((string) $request->input('terminal_token', ''));
+        } catch (\Throwable) {
+            $deviceKey = null;
+        }
 
-        $bot->ip_address                = $request->ip();
+        $bot = $deviceKey ? Bot::where('device_key', $deviceKey)->first() : null;
+        if (! $bot) {
+            return response()->json([
+                'success' => false,
+                'status' => 419,
+                'message' => 'Terminal key is invalid or the registered device no longer exists. Register the device again.',
+            ], 200);
+        }
+
+        $bot->ip_address = $request->ip();
         $bot->save();
         last_seen([
-            'bot_id'                    => $bot->id,
-            'ip_address'                => $request->ip(),
+            'bot_id' => $bot->id,
+            'ip_address' => $request->ip(),
         ]);
         if ($bot?->status == BotStatus::ACTIVE->value) {
-            $client                         = Client::find($bot->client_id);
+            $client = Client::find($bot->client_id);
+
             return response()->json([
-                'success'                   => true,
-                'status'                    => $bot->status,
-                'staffs'                    => $this->get_client_staff($client),
-                'key'                       => write($bot->device_key),
-                'terminal_name'             => $bot->name,
-                'client'                    => $client,
-                'client_name'               => $client->name,
-                'stores'                    => $this->get_client_stores($client),
-                'branches'                  => $this->get_client_branches($client),
+                'success' => true,
+                'status' => $bot->status,
+                'staffs' => $this->get_client_staff($client),
+                'key' => write($bot->device_key),
+                'terminal_name' => $bot->name,
+                'client' => $client,
+                'client_name' => $client->name,
+                'stores' => $this->get_client_stores($client),
+                'branches' => $this->get_client_branches($client),
             ], 200);
         }
         if ($bot?->status == BotStatus::PAIRING->value) {
@@ -716,6 +896,7 @@ class AuthController extends Controller
             'success' => false,
         ], 419);
     }
+
     public function register_device(Request $request): JsonResponse
     {
         $code = trim((string) $request->input('code', ''));
@@ -776,26 +957,36 @@ class AuthController extends Controller
 
         // );
 
+        if ($bot->status === BotStatus::ACTIVE->value) {
+            return response()->json([
+                'success' => true,
+                'status' => $bot->status,
+                'key' => write($bot->device_key),
+                'message' => 'Device is already active.',
+            ], 200);
+        }
+
         return response()->json([
             'success' => false,
             'status' => $bot->status,
             'message' => 'Device is already paired or not inactive.',
         ], 409);
     }
+
     /**
      * Authenticate user & issue a device-bound API token.
      */
     public function login(Request $request): JsonResponse
     {
         $request->validate([
-            'email'             => 'required|email',
-            'password'          => 'required|string|min:8',
+            'email' => 'required|email',
+            'password' => 'required|string|min:8',
         ]);
         try {
             $xnamespace = $request->header('Xsource');
             $xapp = XApp::where('name', $xnamespace)->first();
 
-            if (!$xapp) {
+            if (! $xapp || $xapp->status !== 'published') {
                 return response()->json([
                     'success' => false,
                     'message' => 'Invalid namespace.',
@@ -805,14 +996,13 @@ class AuthController extends Controller
 
             $user = User::where('email', $request->email)->first();
 
-
             $passwordHash = $user?->password ?? $user?->pin ?? null;
             $isValidPassword = $user
                 && (
                     ($passwordHash && Hash::check($request->password, $passwordHash))
                 );
 
-            if (!$user || !$isValidPassword) {
+            if (! $user || ! $isValidPassword) {
                 throw ValidationException::withMessages([
                     'email' => ['An Invalid credentials provided for Core-X authentication...'],
                 ]);
@@ -826,88 +1016,138 @@ class AuthController extends Controller
                 'message' => 'Authentication successful.',
                 'data' => [
                     'user' => [
-                        'id'                    => make_uuid($user->id, 'user'),
-                        'client_id'             => make_uuid($user->client_id, 'client'),
-                        'name'                  => $user->name,
-                        'username'              => $user->username,
-                        'email'                 => $user->email,
-                        'first_name'            => $user->first_name,
-                        'surname'               => $user->surname,
-                        'last_name'             => $user->last_name,
-                        'phone_number'          => $user->phone_number,
-                        'country'               => $user->country?->name,
-                        'state'                 => $user->state?->name,
-                        'city'                  => $user->city?->name,
-                        'bio'                   => $user->bio,
-                        'profile_photo_url'     => $user->profile_photo_url ?? 'https://api.dicebear.com/10.x/planets/svg?seed=happy',
-                        'language'              => $user->language,
-                        'gender'                => $user->gender,
-                        'address'               => $user->address,
-                        'date_of_birth'         => $user->date_of_birth,
-                        'status'                => $user->status,
-                        'preferences'           => $user->preferences,
-                        'timezone'              => $user->timezone,
-                        'trust_score'           => $user->trust_score ?? 0,
-                        'has_pin'               => $user->pin ? true : false,
-                        'wallet'        => [
-                            'uuid'              => make_uuid($user->wallet?->id, 'wallet'),
-                            'label'             => $user->wallet?->label ?? null,
-                            'icon_url'          => $user->wallet?->icon_url ?? null,
-                            'address'           => $user->wallet?->address ?? null,
-                            'number'            => $user->wallet?->number ?? null,
-                            'locked_balance'    => $user->wallet?->locked_balance ?? 0,
-                            'balance'           => $user->wallet?->balance ?? 0,
+                        'id' => make_uuid($user->id, 'user'),
+                        'client_id' => $user->client_id ? make_uuid($user->client_id, 'client') : null,
+                        'name' => $user->name,
+                        'username' => $user->username,
+                        'email' => $user->email,
+                        'first_name' => $user->first_name,
+                        'surname' => $user->surname,
+                        'last_name' => $user->last_name,
+                        'phone_number' => $user->phone_number,
+                        'country' => $user->country?->name,
+                        'state' => $user->state?->name,
+                        'city' => $user->city?->name,
+                        'bio' => $user->bio,
+                        'profile_photo_url' => $user->profile_photo_url ?? 'https://api.dicebear.com/10.x/planets/svg?seed=happy',
+                        'language' => $user->language,
+                        'gender' => $user->gender,
+                        'address' => $user->address,
+                        'date_of_birth' => $user->date_of_birth,
+                        'status' => $user->status,
+                        'preferences' => $user->preferences,
+                        'timezone' => $user->timezone,
+                        'trust_score' => $user->trust_score ?? 0,
+                        'user_access' => user_access($user->id),
+                        'has_pin' => $user->pin ? true : false,
+                        'client' => [
+                            'name' => $user->client->name,
+                        ],
+                        'store' => ! $user->is_admin() ? null : [
+                            'name' => $user->client->name,
+                            'wallet' => [
+                                'uuid' => make_uuid($user->client->wallet?->id, 'wallet'),
+                                'label' => $user->client->wallet?->label ?? null,
+                                'icon_url' => $user->client->wallet?->icon_url ?? null,
+                                'address' => $user->client->wallet?->address ?? null,
+                                'number' => $user->client->wallet?->number ?? null,
+                                'locked_balance' => $user->client->wallet?->locked_balance ?? 0,
+                                'balance' => $user->client->wallet?->balance ?? 0,
+                                'available_balance' => $user->client->wallet?->available_balance ?? 0,
+                                'created_by' => $user->client->wallet?->created_by ?? null,
+                                'provider' => $user->client->wallet?->provider ?? 'com.almaxcloud.corex',
+                                'tag' => $user->client->wallet?->tag ?? null,
+                                'metadata' => $user->client->wallet?->metadata ?? null,
+                                'is_default' => $user->client->wallet?->is_default ?? null,
+                                'is_active' => $user->client->wallet?->is_active ?? null,
+                                'status' => $user->client->wallet?->status ?? null,
+                                'last_balance_sync' => $user->client->wallet?->last_balance_sync ?? null,
+                                'activated_at' => $user->client->wallet?->activated_at ?? null,
+                                'deactivated_at' => $user->client->wallet?->deactivated_at ?? null,
+                                'account_number' => $user->client->wallet?->account_number ?? null,
+                                'account_name' => $user->client->wallet?->account_name ?? null,
+                                'bank_id' => $user->client->wallet?->bank_id ?? null,
+                                'bank_name' => $user->client->wallet?->bank?->name ?? null,
+                                'assets' => $user->client->wallet?->assets->map(
+                                    fn($asset) => [
+                                        'balance' => $asset->balance,
+                                        'address' => $asset->address,
+                                        'locked_balance' => $asset->locked_balance,
+                                        'pending_balance' => $asset->pending_balance,
+                                        'status' => $asset->status,
+                                        'type' => $asset->asset?->type,
+                                        'icon_url' => $asset->asset?->icon_url,
+                                        'label' => $asset->asset?->label,
+                                        'symbol' => $asset->asset?->symbol,
+                                        'is_verified' => $asset->asset?->is_verified,
+                                        'value' => $asset->asset?->value,
+                                        'code' => $asset->asset?->code,
+                                        'description' => $asset->asset?->description,
+                                        'is_active' => $asset->asset?->is_active,
+                                        'withdrawal_fee' => $asset->asset?->withdrawal_fee,
+                                        'network_fee' => $asset->asset?->network_fee,
+                                    ]
+                                ),
+                            ],
+                        ],
+                        'wallet' => [
+                            'uuid' => make_uuid($user->wallet?->id, 'wallet'),
+                            'label' => $user->wallet?->label ?? null,
+                            'icon_url' => $user->wallet?->icon_url ?? null,
+                            'address' => $user->wallet?->address ?? null,
+                            'number' => $user->wallet?->number ?? null,
+                            'locked_balance' => $user->wallet?->locked_balance ?? 0,
+                            'balance' => $user->wallet?->balance ?? 0,
                             'available_balance' => $user->wallet?->available_balance ?? 0,
-                            'created_by'        => $user->wallet?->created_by ?? null,
-                            'provider'          => $user->wallet?->provider ?? 'com.almaxcloud.corex',
-                            'tag'               => $user->wallet?->tag ?? null,
-                            'metadata'          => $user->wallet?->metadata ?? null,
-                            'is_default'        => $user->wallet?->is_default ?? null,
-                            'is_active'         => $user->wallet?->is_active ?? null,
-                            'status'            => $user->wallet?->status ?? null,
+                            'created_by' => $user->wallet?->created_by ?? null,
+                            'provider' => $user->wallet?->provider ?? 'com.almaxcloud.corex',
+                            'tag' => $user->wallet?->tag ?? null,
+                            'metadata' => $user->wallet?->metadata ?? null,
+                            'is_default' => $user->wallet?->is_default ?? null,
+                            'is_active' => $user->wallet?->is_active ?? null,
+                            'status' => $user->wallet?->status ?? null,
                             'last_balance_sync' => $user->wallet?->last_balance_sync ?? null,
-                            'activated_at'      => $user->wallet?->activated_at ?? null,
-                            'deactivated_at'    => $user->wallet?->deactivated_at ?? null,
-                            'account_number'    => $user->wallet?->account_number ?? null,
-                            'account_name'      => $user->wallet?->account_name ?? null,
-                            'bank_id'           => $user->wallet?->bank_id ?? null,
-                            'bank_name'         => $user->wallet?->bank?->name ?? null,
-                            'assets'            => $user->wallet?->assets->map(
+                            'activated_at' => $user->wallet?->activated_at ?? null,
+                            'deactivated_at' => $user->wallet?->deactivated_at ?? null,
+                            'account_number' => $user->wallet?->account_number ?? null,
+                            'account_name' => $user->wallet?->account_name ?? null,
+                            'bank_id' => $user->wallet?->bank_id ?? null,
+                            'bank_name' => $user->wallet?->bank?->name ?? null,
+                            'assets' => $user->wallet?->assets->map(
                                 fn($asset) => [
-                                    'balance'           => $asset->balance,
-                                    'address'           => $asset->address,
-                                    'locked_balance'    => $asset->locked_balance,
-                                    'pending_balance'   => $asset->pending_balance,
-                                    'status'            => $asset->status,
-                                    'type'              => $asset->asset?->type,
-                                    'icon_url'          => $asset->asset?->icon_url,
-                                    'label'             => $asset->asset?->label,
-                                    'symbol'            => $asset->asset?->symbol,
-                                    'is_verified'       => $asset->asset?->is_verified,
-                                    'value'             => $asset->asset?->value,
-                                    'code'              => $asset->asset?->code,
-                                    'description'       => $asset->asset?->description,
-                                    'is_active'         => $asset->asset?->is_active,
-                                    'withdrawal_fee'    => $asset->asset?->withdrawal_fee,
-                                    'network_fee'       => $asset->asset?->network_fee,
+                                    'balance' => $asset->balance,
+                                    'address' => $asset->address,
+                                    'locked_balance' => $asset->locked_balance,
+                                    'pending_balance' => $asset->pending_balance,
+                                    'status' => $asset->status,
+                                    'type' => $asset->asset?->type,
+                                    'icon_url' => $asset->asset?->icon_url,
+                                    'label' => $asset->asset?->label,
+                                    'symbol' => $asset->asset?->symbol,
+                                    'is_verified' => $asset->asset?->is_verified,
+                                    'value' => $asset->asset?->value,
+                                    'code' => $asset->asset?->code,
+                                    'description' => $asset->asset?->description,
+                                    'is_active' => $asset->asset?->is_active,
+                                    'withdrawal_fee' => $asset->asset?->withdrawal_fee,
+                                    'network_fee' => $asset->asset?->network_fee,
                                 ]
-                            )
-                        ]
+                            ),
+                        ],
                     ],
-                    'token'         => $token->plainTextToken,
-                    'token_type'    => 'Bearer',
-                    'user_access'   => user_access($user->id),
-                    'issued_at'     => now()->toIso8601String(),
+                    'token' => $request->bearerToken(),
+                    'token_type' => 'Bearer',
+                    'issued_at' => now()->toIso8601String(),
                 ],
             ], 200);
         } catch (Exception $e) {
             Log::error('Validation failed during login', [
-                'errors'            => $e ?? [],
-                'message'           => $e->getMessage(),
-                'payload'           => $request->all(),
+                'errors' => $e ?? [],
+                'message' => $e->getMessage(),
+                'payload' => $request->all(),
             ]);
             throw ValidationException::withMessages([
-                'error'             => ['Invalid credentials provided for Core-X authentication..'],
+                'error' => ['Invalid credentials provided for Core-X authentication..'],
             ]);
         }
     }
@@ -964,132 +1204,133 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
-
-
         return response()->json([
             'success' => true,
             'message' => 'Authentication successful.',
             'data' => [
                 'user' => [
-                    'id'                    => make_uuid($user->id, 'user'),
-                    'client_id'             => make_uuid($user->client_id, 'client'),
-                    'name'                  => $user->name,
-                    'username'              => $user->username,
-                    'email'                 => $user->email,
-                    'first_name'            => $user->first_name,
-                    'surname'               => $user->surname,
-                    'last_name'             => $user->last_name,
-                    'phone_number'          => $user->phone_number,
-                    'country'               => $user->country?->name,
-                    'state'                 => $user->state?->name,
-                    'city'                  => $user->city?->name,
-                    'bio'                   => $user->bio,
-                    'profile_photo_url'     => $user->profile_photo_url ?? 'https://api.dicebear.com/10.x/planets/svg?seed=happy',
-                    'language'              => $user->language,
-                    'gender'                => $user->gender,
-                    'address'               => $user->address,
-                    'date_of_birth'         => $user->date_of_birth,
-                    'status'                => $user->status,
-                    'preferences'           => $user->preferences,
-                    'timezone'              => $user->timezone,
-                    'trust_score'           => $user->trust_score ?? 0,
-                    'user_access'           => user_access($user->id),
-                    'has_pin'               => $user->pin ? true : false,
-                    'store'                 => !$user->is_admin() ? null : [
-                        'name'              => $user->client->name,
-                        'wallet'            => [
-                            'uuid'              => make_uuid($user->client->wallet?->id, 'wallet'),
-                            'label'             => $user->client->wallet?->label ?? null,
-                            'icon_url'          => $user->client->wallet?->icon_url ?? null,
-                            'address'           => $user->client->wallet?->address ?? null,
-                            'number'            => $user->client->wallet?->number ?? null,
-                            'locked_balance'    => $user->client->wallet?->locked_balance ?? 0,
-                            'balance'           => $user->client->wallet?->balance ?? 0,
-                            'available_balance' => $user->client->wallet?->available_balance ?? 0,
-                            'created_by'        => $user->client->wallet?->created_by ?? null,
-                            'provider'          => $user->client->wallet?->provider ?? 'com.almaxcloud.corex',
-                            'tag'               => $user->client->wallet?->tag ?? null,
-                            'metadata'          => $user->client->wallet?->metadata ?? null,
-                            'is_default'        => $user->client->wallet?->is_default ?? null,
-                            'is_active'         => $user->client->wallet?->is_active ?? null,
-                            'status'            => $user->client->wallet?->status ?? null,
-                            'last_balance_sync' => $user->client->wallet?->last_balance_sync ?? null,
-                            'activated_at'      => $user->client->wallet?->activated_at ?? null,
-                            'deactivated_at'    => $user->client->wallet?->deactivated_at ?? null,
-                            'account_number'    => $user->client->wallet?->account_number ?? null,
-                            'account_name'      => $user->client->wallet?->account_name ?? null,
-                            'bank_id'           => $user->client->wallet?->bank_id ?? null,
-                            'bank_name'         => $user->client->wallet?->bank?->name ?? null,
-                            'assets'            => $user->client->wallet?->assets->map(
-                                fn($asset) => [
-                                    'balance'           => $asset->balance,
-                                    'address'           => $asset->address,
-                                    'locked_balance'    => $asset->locked_balance,
-                                    'pending_balance'   => $asset->pending_balance,
-                                    'status'            => $asset->status,
-                                    'type'              => $asset->asset?->type,
-                                    'icon_url'          => $asset->asset?->icon_url,
-                                    'label'             => $asset->asset?->label,
-                                    'symbol'            => $asset->asset?->symbol,
-                                    'is_verified'       => $asset->asset?->is_verified,
-                                    'value'             => $asset->asset?->value,
-                                    'code'              => $asset->asset?->code,
-                                    'description'       => $asset->asset?->description,
-                                    'is_active'         => $asset->asset?->is_active,
-                                    'withdrawal_fee'    => $asset->asset?->withdrawal_fee,
-                                    'network_fee'       => $asset->asset?->network_fee,
-                                ]
-                            )
-                        ]
+                    'id' => make_uuid($user->id, 'user'),
+                    'client_id' => $user->client_id ? make_uuid($user->client_id, 'client') : null,
+                    'name' => $user->name,
+                    'username' => $user->username,
+                    'email' => $user->email,
+                    'first_name' => $user->first_name,
+                    'surname' => $user->surname,
+                    'last_name' => $user->last_name,
+                    'phone_number' => $user->phone_number,
+                    'country' => $user->country?->name,
+                    'state' => $user->state?->name,
+                    'city' => $user->city?->name,
+                    'bio' => $user->bio,
+                    'profile_photo_url' => $user->profile_photo_url ?? 'https://api.dicebear.com/10.x/planets/svg?seed=happy',
+                    'language' => $user->language,
+                    'gender' => $user->gender,
+                    'address' => $user->address,
+                    'date_of_birth' => $user->date_of_birth,
+                    'status' => $user->status,
+                    'preferences' => $user->preferences,
+                    'timezone' => $user->timezone,
+                    'trust_score' => $user->trust_score ?? 0,
+                    'user_access' => user_access($user->id),
+                    'has_pin' => $user->pin ? true : false,
+                    'client' => [
+                        'name' => $user->client->name,
                     ],
-                    'wallet'        => [
-                        'uuid'              => make_uuid($user->wallet?->id, 'wallet'),
-                        'label'             => $user->wallet?->label ?? null,
-                        'icon_url'          => $user->wallet?->icon_url ?? null,
-                        'address'           => $user->wallet?->address ?? null,
-                        'number'            => $user->wallet?->number ?? null,
-                        'locked_balance'    => $user->wallet?->locked_balance ?? 0,
-                        'balance'           => $user->wallet?->balance ?? 0,
+                    'store' => ! $user->is_admin() ? null : [
+                        'name' => $user->client->name,
+                        'wallet' => [
+                            'uuid' => make_uuid($user->client->wallet?->id, 'wallet'),
+                            'label' => $user->client->wallet?->label ?? null,
+                            'icon_url' => $user->client->wallet?->icon_url ?? null,
+                            'address' => $user->client->wallet?->address ?? null,
+                            'number' => $user->client->wallet?->number ?? null,
+                            'locked_balance' => $user->client->wallet?->locked_balance ?? 0,
+                            'balance' => $user->client->wallet?->balance ?? 0,
+                            'available_balance' => $user->client->wallet?->available_balance ?? 0,
+                            'created_by' => $user->client->wallet?->created_by ?? null,
+                            'provider' => $user->client->wallet?->provider ?? 'com.almaxcloud.corex',
+                            'tag' => $user->client->wallet?->tag ?? null,
+                            'metadata' => $user->client->wallet?->metadata ?? null,
+                            'is_default' => $user->client->wallet?->is_default ?? null,
+                            'is_active' => $user->client->wallet?->is_active ?? null,
+                            'status' => $user->client->wallet?->status ?? null,
+                            'last_balance_sync' => $user->client->wallet?->last_balance_sync ?? null,
+                            'activated_at' => $user->client->wallet?->activated_at ?? null,
+                            'deactivated_at' => $user->client->wallet?->deactivated_at ?? null,
+                            'account_number' => $user->client->wallet?->account_number ?? null,
+                            'account_name' => $user->client->wallet?->account_name ?? null,
+                            'bank_id' => $user->client->wallet?->bank_id ?? null,
+                            'bank_name' => $user->client->wallet?->bank?->name ?? null,
+                            'assets' => $user->client->wallet?->assets->map(
+                                fn($asset) => [
+                                    'balance' => $asset->balance,
+                                    'address' => $asset->address,
+                                    'locked_balance' => $asset->locked_balance,
+                                    'pending_balance' => $asset->pending_balance,
+                                    'status' => $asset->status,
+                                    'type' => $asset->asset?->type,
+                                    'icon_url' => $asset->asset?->icon_url,
+                                    'label' => $asset->asset?->label,
+                                    'symbol' => $asset->asset?->symbol,
+                                    'is_verified' => $asset->asset?->is_verified,
+                                    'value' => $asset->asset?->value,
+                                    'code' => $asset->asset?->code,
+                                    'description' => $asset->asset?->description,
+                                    'is_active' => $asset->asset?->is_active,
+                                    'withdrawal_fee' => $asset->asset?->withdrawal_fee,
+                                    'network_fee' => $asset->asset?->network_fee,
+                                ]
+                            ),
+                        ],
+                    ],
+                    'wallet' => [
+                        'uuid' => make_uuid($user->wallet?->id, 'wallet'),
+                        'label' => $user->wallet?->label ?? null,
+                        'icon_url' => $user->wallet?->icon_url ?? null,
+                        'address' => $user->wallet?->address ?? null,
+                        'number' => $user->wallet?->number ?? null,
+                        'locked_balance' => $user->wallet?->locked_balance ?? 0,
+                        'balance' => $user->wallet?->balance ?? 0,
                         'available_balance' => $user->wallet?->available_balance ?? 0,
-                        'created_by'        => $user->wallet?->created_by ?? null,
-                        'provider'          => $user->wallet?->provider ?? 'com.almaxcloud.corex',
-                        'tag'               => $user->wallet?->tag ?? null,
-                        'metadata'          => $user->wallet?->metadata ?? null,
-                        'is_default'        => $user->wallet?->is_default ?? null,
-                        'is_active'         => $user->wallet?->is_active ?? null,
-                        'status'            => $user->wallet?->status ?? null,
+                        'created_by' => $user->wallet?->created_by ?? null,
+                        'provider' => $user->wallet?->provider ?? 'com.almaxcloud.corex',
+                        'tag' => $user->wallet?->tag ?? null,
+                        'metadata' => $user->wallet?->metadata ?? null,
+                        'is_default' => $user->wallet?->is_default ?? null,
+                        'is_active' => $user->wallet?->is_active ?? null,
+                        'status' => $user->wallet?->status ?? null,
                         'last_balance_sync' => $user->wallet?->last_balance_sync ?? null,
-                        'activated_at'      => $user->wallet?->activated_at ?? null,
-                        'deactivated_at'    => $user->wallet?->deactivated_at ?? null,
-                        'account_number'    => $user->wallet?->account_number ?? null,
-                        'account_name'      => $user->wallet?->account_name ?? null,
-                        'bank_id'           => $user->wallet?->bank_id ?? null,
-                        'bank_name'         => $user->wallet?->bank?->name ?? null,
-                        'assets'            => $user->wallet?->assets->map(
+                        'activated_at' => $user->wallet?->activated_at ?? null,
+                        'deactivated_at' => $user->wallet?->deactivated_at ?? null,
+                        'account_number' => $user->wallet?->account_number ?? null,
+                        'account_name' => $user->wallet?->account_name ?? null,
+                        'bank_id' => $user->wallet?->bank_id ?? null,
+                        'bank_name' => $user->wallet?->bank?->name ?? null,
+                        'assets' => $user->wallet?->assets->map(
                             fn($asset) => [
-                                'balance'           => $asset->balance,
-                                'address'           => $asset->address,
-                                'locked_balance'    => $asset->locked_balance,
-                                'pending_balance'   => $asset->pending_balance,
-                                'status'            => $asset->status,
-                                'type'              => $asset->asset?->type,
-                                'icon_url'          => $asset->asset?->icon_url,
-                                'label'             => $asset->asset?->label,
-                                'symbol'            => $asset->asset?->symbol,
-                                'is_verified'       => $asset->asset?->is_verified,
-                                'value'             => $asset->asset?->value,
-                                'code'              => $asset->asset?->code,
-                                'description'       => $asset->asset?->description,
-                                'is_active'         => $asset->asset?->is_active,
-                                'withdrawal_fee'    => $asset->asset?->withdrawal_fee,
-                                'network_fee'       => $asset->asset?->network_fee,
+                                'balance' => $asset->balance,
+                                'address' => $asset->address,
+                                'locked_balance' => $asset->locked_balance,
+                                'pending_balance' => $asset->pending_balance,
+                                'status' => $asset->status,
+                                'type' => $asset->asset?->type,
+                                'icon_url' => $asset->asset?->icon_url,
+                                'label' => $asset->asset?->label,
+                                'symbol' => $asset->asset?->symbol,
+                                'is_verified' => $asset->asset?->is_verified,
+                                'value' => $asset->asset?->value,
+                                'code' => $asset->asset?->code,
+                                'description' => $asset->asset?->description,
+                                'is_active' => $asset->asset?->is_active,
+                                'withdrawal_fee' => $asset->asset?->withdrawal_fee,
+                                'network_fee' => $asset->asset?->network_fee,
                             ]
-                        )
-                    ]
+                        ),
+                    ],
                 ],
-                'token'         => $request->bearerToken(),
-                'token_type'    => 'Bearer',
-                'issued_at'     => now()->toIso8601String(),
+                'token' => $request->bearerToken(),
+                'token_type' => 'Bearer',
+                'issued_at' => now()->toIso8601String(),
             ],
         ], 200);
     }
@@ -1171,60 +1412,61 @@ class AuthController extends Controller
      */
     public function getProducts(Request $request): JsonResponse
     {
-        $user                                       = $request->user();
-        $client                                     = $user->client;
+        $user = $request->user();
+        $client = $user->client;
         if (! $client) {
             return response()->json([
-                'success'                           => false,
-                'message'                           => 'No client associated with the authenticated user.',
+                'success' => false,
+                'message' => 'No client associated with the authenticated user.',
             ], 404);
         }
         if (! $client->products()->exists()) {
             return response()->json([
-                'success'                           => false,
-                'message'                           => 'No products found for the associated client.',
+                'success' => false,
+                'message' => 'No products found for the associated client.',
             ], 404);
         }
+
         // if (can_access('products')) {
         return response()->json([
             'success' => true,
             'data' => $client->products->map(
                 fn($p) => [
-                    'id'                        => $p->id,
-                    'uuid'                      => '#' . make_uuid($p->id, 'product'),
-                    'name'                      => $p->name,
-                    'brand'                     => $p->brand,
-                    'sub_title'                 => $p->sub_title,
-                    'sold'                      => $p->sold,
-                    'image_url'                 => $p->images->first()?->storage_path,
-                    'emoji'                     => $p->emoji ?: '📦',
-                    'color'                     => $p->color ?: '#6B7280',
-                    'sale_price'                => $p->sale_price,
-                    'available_stock'           => $p->is_non_stock_item ? 9999 : $p->available_stock,
-                    'category'                  => $p->category?->title,
-                    'discount'                  => $p->discount,
-                    'margin'                    => $p->margin,
+                    'id' => $p->id,
+                    'uuid' => '#' . make_uuid($p->id, 'product'),
+                    'name' => $p->name,
+                    'brand' => $p->brand,
+                    'sub_title' => $p->sub_title,
+                    'sold' => $p->sold,
+                    'image_url' => $p->images->first()?->storage_path,
+                    'emoji' => $p->emoji ?: '📦',
+                    'color' => $p->color ?: '#6B7280',
+                    'sale_price' => $p->sale_price,
+                    'available_stock' => $p->is_non_stock_item ? 9999 : $p->available_stock,
+                    'category' => $p->category?->title,
+                    'discount' => $p->discount,
+                    'margin' => $p->margin,
 
                     // IMPORTANT
                     'labels' => $p->labels
                         ->map(
                             fn($label) => [
-                                'id'            => $label->id,
-                                'status'        => $label->status,
-                                'uuid'          => '#' . make_uuid($label->id, 'label'),
+                                'id' => $label->id,
+                                'status' => $label->status,
+                                'uuid' => '#' . make_uuid($label->id, 'label'),
                             ],
                         )
                         ->values(),
                     'sale_units' => $p->sale_units
                         ->map(
                             fn($sale_unit) => [
-                                'quantity'      => $sale_unit->quantity,
-                                'label'         => $sale_unit->label,
-                                'price'         => $sale_unit->price,
-                                'code'          => $sale_unit->code,
+                                'quantity' => $sale_unit->quantity,
+                                'label' => $sale_unit->label,
+                                'price' => $sale_unit->price,
+                                'code' => $sale_unit->code,
                             ]
                         )
-                        ->values()
+                        ->values(),
                 ],
             ),
         ], 200);
@@ -1255,11 +1497,13 @@ class AuthController extends Controller
                 'message' => 'No staff members found for the associated client.',
             ], 404);
         }
+
         return response()->json([
-            'success'                   => true,
-            'data'                      => $this->get_client_staff($client),
+            'success' => true,
+            'data' => $this->get_client_staff($client),
         ], 200);
     }
+
     private function get_client_branches(Client $client)
     {
         $branches = Branch::where(
@@ -1271,19 +1515,21 @@ class AuthController extends Controller
             ->get()
             ->map(
                 fn($branche) => [
-                    'id'                => $branche->id,
-                    'manager'           => $branche->manager->name,
-                    'address'           => $branche->address->country->flag .  $branche->address->country->name . ' ' . $branche->address->state->name . ' ' . $branche->address->city->name . ' ' .  $branche->address->address_line_1 ?? $branche->address->street . ' ' . $branche->address->phone_number,
-                    'name'              => $branche->name,
-                    'code'              => $branche->code,
-                    'email'             => $branche->email,
-                    'phone_number'      => $branche->phone_number,
-                    'status'            => $branche->status,
+                    'id' => $branche->id,
+                    'manager' => $branche->manager->name,
+                    'address' => $branche->address->country->flag . $branche->address->country->name . ' ' . $branche->address->state->name . ' ' . $branche->address->city->name . ' ' . $branche->address->address_line_1 ?? $branche->address->street . ' ' . $branche->address->phone_number,
+                    'name' => $branche->name,
+                    'code' => $branche->code,
+                    'email' => $branche->email,
+                    'phone_number' => $branche->phone_number,
+                    'status' => $branche->status,
                 ]
             )
             ->values();
+
         return $branches;
     }
+
     private function get_client_stores(Client $client)
     {
         $stores = Facility::where(
@@ -1293,36 +1539,40 @@ class AuthController extends Controller
             ->where('type', FacilityType::STORE->value)
             ->where('status', '!=', FacilityStatus::SETUP->value)
             ->get();
+
         return $stores;
     }
+
     private function get_client_staff(Client $client)
     {
 
-        $staffs                         = $client->staffs()->map(
+        $staffs = $client->staffs()->map(
             fn($user) => [
-                'id'                    => make_uuid($user->id, 'user'),
-                'name'                  => $user->name,
-                'username'              => $user->username,
-                'email'                 => $user->email,
-                'first_name'            => $user->first_name,
-                'surname'               => $user->surname,
-                'last_name'             => $user->last_name,
-                'phone_number'          => $user->phone_number,
-                'country'               => $user->country?->name,
-                'state'                 => $user->state?->name,
-                'city'                  => $user->city?->name,
-                'bio'                   => $user->bio,
-                'profile_photo_path'    => $user->profile_photo_path,
-                'language'              => $user->language,
-                'gender'                => $user->gender,
-                'address'               => $user->address,
-                'date_of_birth'         => $user->date_of_birth,
-                'status'                => $user->status,
-                'preferences'           => $user->preferences,
-                'timezone'              => $user->timezone,
+                'id' => make_uuid($user->id, 'user'),
+                'name' => $user->name,
+                'username' => $user->username,
+                'email' => $user->email,
+                'first_name' => $user->first_name,
+                'surname' => $user->surname,
+                'last_name' => $user->last_name,
+                'phone_number' => $user->phone_number,
+                'country' => $user->country?->name,
+                'state' => $user->state?->name,
+                'city' => $user->city?->name,
+                'bio' => $user->bio,
+                'profile_photo_path' => $user->profile_photo_path,
+                'language' => $user->language,
+                'gender' => $user->gender,
+                'address' => $user->address,
+                'date_of_birth' => $user->date_of_birth,
+                'status' => $user->status,
+                'preferences' => $user->preferences,
+                'timezone' => $user->timezone,
+                'has_pin' => (bool) $user->pin,
             ]
         )
             ->values();
+
         return $staffs;
     }
 }

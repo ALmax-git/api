@@ -14,6 +14,7 @@ class XDeveloper extends Model
 
     protected $fillable = [
         'user_id',
+        'client_id',
         'name',
         'website',
         'support_email',
@@ -32,6 +33,11 @@ class XDeveloper extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function client(): BelongsTo
+    {
+        return $this->belongsTo(Client::class);
     }
 
     /**

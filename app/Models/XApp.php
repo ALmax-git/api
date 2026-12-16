@@ -90,9 +90,9 @@ class XApp extends Model
     /**
      * Check if a specific user has installed and consented to this app.
      */
-    public function isInstalledAndConsentedByUser($user): bool
+    public function isInstalledAndConsentedByUser(User $user): bool
     {
-        if ($this->is_system && !$this->requires_consent) {
+        if ($this->is_system && ! $this->requires_consent) {
             return true; // System apps without policies are automatically valid
         }
 
@@ -101,14 +101,18 @@ class XApp extends Model
             ->where('is_active', true)
             ->first();
 
-        if (!$installation) {
+        if (! $installation || ! $installation->is_active) {
             return false;
         }
 
         if ($this->requires_consent) {
             // Check if they consented, and if they consented to the LATEST active policy
             $activePolicy = $this->activePolicy;
-            if ($activePolicy && $installation->agreed_policy_id !== $activePolicy->id) {
+            if (
+                ! $activePolicy
+                || (int) $installation->agreed_policy_id !== (int) $activePolicy->id
+                || $installation->consented_at === null
+            ) {
                 return false; // They need to agree to the new updated terms!
             }
         }

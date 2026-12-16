@@ -36,6 +36,16 @@ return [
     ],
     'paystack' => [
         'secret_key' => env('PAYSTACK_SECRET_KEY'),
-    ]
+        'callback_url' => env('PAYSTACK_CALLBACK_URL', 'https://api.almaxcloud.com'),
+    ],
+
+    'xconnect' => [
+        'stun_server' => env('XCONNECT_STUN_SERVER', 'stun:stun.l.google.com:19302'),
+        'turn_urls' => array_values(array_filter(array_map(
+            static fn (string $url): string => trim($url),
+            explode(',', (string) env('XCONNECT_TURN_URLS', '')),
+        ))),
+        'turn_shared_secret' => env('XCONNECT_TURN_SHARED_SECRET'),
+    ],
 
 ];

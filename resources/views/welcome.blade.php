@@ -259,638 +259,211 @@
 
                 <!-- Breadcrumbs -->
                 <div class="mb-6 flex items-center space-x-2 font-mono text-xs text-slate-500">
-                    <span class="hover:text-core-cyan cursor-pointer" @click="navigateTo('overview')">Docs</span>
-                    <span>/</span>
-                    <span class="text-slate-400" x-text="currentCategoryName"></span>
-                    <span>/</span>
+                    <span class="hover:text-core-cyan cursor-pointer" @click="navigateTo('overview')">Docs</span><span>/</span>
+                    <span class="text-slate-400" x-text="currentCategoryName"></span><span>/</span>
                     <span class="text-core-cyan" x-text="currentDocTitle"></span>
                 </div>
-                <div class="animate-fadeIn space-y-8" style="display: none;" x-show="activeDocId === 'window-context_menu'">
 
-                    <!-- Endpoint Parameters Table -->
-                    <div class="space-y-6 text-sm text-slate-300">
-                        <div class="glass-panel border-core-border rounded-xl border p-5">
-                            <h3 class="mb-3 text-lg font-bold text-white">Context Menu</h3>
-                            <p class="text-xs leading-relaxed text-slate-400">Snippet for context menu.</p>
-                        </div>
-
-                        <div class="glass-panel border-core-border overflow-hidden rounded-xl border">
-                            <div class="border-core-border flex items-center justify-between border-b bg-slate-950 px-4 py-3">
-                                <div class="flex items-center space-x-2">
-                                    <span class="h-3 w-3 rounded-full bg-rose-500/80"></span>
-                                    <span class="h-3 w-3 rounded-full bg-amber-500/80"></span>
-                                    <span class="h-3 w-3 rounded-full bg-emerald-500/80"></span>
-                                    <span class="ml-2 font-mono text-xs text-slate-400">index.html</span>
-                                </div>
-                            </div>
-                            <div class="bg-black/90 p-4 font-mono text-xs text-slate-300">
-                                <textarea class="w-full bg-black/90 p-4 font-mono text-xs text-slate-300" rows="50">
-<style>
-#cm {
-    display: none;
-    position: absolute;
-    z-index: 101;
-    border-radius: 10px;
-    border: 1.5px solid #6f6f6f30;
-    background: var(--cm);
-    backdrop-filter: blur(25px) saturate(2);
-    min-width: 200px;
-    overflow: hidden;
-    padding: 0px 6px;
-    max-height: 0;
-    width: max-content;
-    transition: 110ms, max-height 200ms ease-in-out, top 100ms, left 100ms, padding 200ms ease-in-out, box-shadow 700ms;
-    opacity: 0;
-}
-
-#cm.show {
-    max-height: 100%;
-    padding: 6px;
-    box-shadow: 3px 3px 25px 0px var(--sd);
-    opacity: 1;
-}
-
-#cm>list {
-    transform: translate(0, -50%);
-    opacity: 0;
-    transition: transform 200ms ease-in-out, opacity 150ms 50ms;
-}
-
-#cm.show>list {
-    opacity: 1;
-    transform: none;
-}
-
-#cm.show-begin {
-    display: block;
-}
-
-#cm>list>a {
-    padding: 4.5px 12px;
-    margin: 1px 0;
-    border-radius: 6px;
-    font-size: 15px;
-    display: flex;
-    line-height: 19px;
-}
-
-#cm>list>a>.bi {
-    font-size: 17px;
-    margin-right: 10px;
-    display: block;
-}
-
-#cm>list>a>info {
-    float: right;
-    text-align: end;
-    color: #888;
-    flex-grow: 1;
-}
-
-#cm>list>*:not(hr):hover {
-    background-color: var(--hover-b);
-}
-
-input.foc {
-    display: block;
-    height: 0;
-    width: 0;
-    opacity: 0;
-    padding: 0;
-    margin: 0;
-    border: none;
-    outline: none;
-    background: none;
-} 
-</style>
- <div id="cm" tabindex="-1" x-data="contextMenu()" x-show="open" :class="{ 'show-begin': showBegin, 'show': showMenu }" :style="`top: ${y}px; left: ${x}px;`" @click.away="close" @blur.capture="close">
-
-    <input class="foc" disabled x-ref="foc" @blur="close">
-
-    <list class="new">
-        <template x-for="item in items">
-            <template x-if="item.type === 'link'">
-                <a class="a" @mousedown.prevent="executeAction(item.action)" x-html="item.label"></a>
-            </template>
-            <template x-if="item.type === 'html'">
-                <div x-html="item.html"></div>
-            </template>
-        </template>
-    </list>
-</div>
-
-</textarea>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="border-core-border flex items-center justify-between border-t pt-6">
-                        <button class="flex items-center space-x-1 text-xs text-slate-400 hover:text-white" @click="navigateTo('auth')">
-                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
-                            </svg>
-                            <span>Previous: Authentication</span>
-                        </button>
-                        <button class="text-core-cyan flex items-center space-x-1 text-xs font-semibold hover:underline" @click="navigateTo('api-playground')">
-                            <span>Next: Interactive API Playground</span>
-                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
-                            </svg>
-                        </button>
-                    </div>
-                </div>
-
-                <div class="animate-fadeIn space-y-8" x-show="activeDocId === 'overview'">
+                <section class="animate-fadeIn space-y-8" x-show="activeDocId === 'overview'">
                     <div class="border-core-border border-b pb-6">
-                        <div class="border-core-cyan/30 text-core-cyan mb-4 inline-flex items-center space-x-2 rounded-full border bg-cyan-500/10 px-2.5 py-1 font-mono text-xs">
-                            <span class="bg-core-cyan h-1.5 w-1.5 animate-ping rounded-full"></span>
-                            <span>Core-X Web OS: Business/Enterprise management tools.</span>
-                        </div>
-                        <h1 class="mb-3 text-3xl font-extrabold tracking-tight text-white sm:text-4xl">Core-X Developer Documentation</h1>
-                        <p class="text-sm leading-relaxed text-slate-400 sm:text-base">
-                            Welcome to the official developer portal for <strong>Core-X</strong>, ALmax Cloud's proprietary Web OS for business operations. Build immersive business applications, daemon services, windowed applets, and real-time state synchronization modules on top of our secure kernel architecture.
-                        </p>
+                        <span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Developer guide</span>
+                        <h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Build for Core X</h1>
+                        <p class="max-w-3xl text-sm leading-6 text-slate-400">Core X is a browser-based operating system for business workspaces. Apps use a published namespace, the Core X CLI package, and versioned Laravel API services. This guide documents routes and package behavior confirmed in source.</p>
                     </div>
-
-                    <!-- Feature Grid -->
-                    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <div class="glass-panel border-core-border hover:border-core-cyan/50 group cursor-pointer rounded-xl border p-5 transition-all" @click="navigateTo('quickstart')">
-                            <div class="border-core-cyan/30 text-core-cyan mb-4 flex h-10 w-10 items-center justify-center rounded-lg border bg-cyan-500/10 transition-transform group-hover:scale-110">
-                                <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
-                                </svg>
-                            </div>
-                            <h3 class="group-hover:text-core-cyan mb-1 text-base font-bold text-white transition-colors">Quickstart with X-Engine</h3>
-                            <p class="text-xs text-slate-400">Install the SDK, boot a registered app namespace, and authenticate a user.</p>
-                        </div>
-                        <div class="glass-panel border-core-border hover:border-core-cyan/50 group cursor-pointer rounded-xl border p-5 transition-all" @click="navigateTo('windows-api')">
-                            <div class="mb-4 flex h-10 w-10 items-center justify-center rounded-lg border border-blue-500/30 bg-blue-500/10 text-blue-400 transition-transform group-hover:scale-110">
-                                <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path>
-                                </svg>
-                            </div>
-                            <h3 class="group-hover:text-core-cyan mb-1 text-base font-bold text-white transition-colors">Available REST API</h3>
-                            <p class="text-xs text-slate-400">Explore the authentication, user, product, sales, staff, file, and store endpoints currently implemented in `/api/v1`.</p>
-                        </div>
+                    <div class="grid gap-4 md:grid-cols-3">
+                        <article class="glass-panel border-core-border rounded-xl border p-5"><p class="text-core-cyan font-mono text-xs uppercase">1 · Register</p><h2 class="mb-2 mt-2 font-semibold text-white">Create an app in XDev</h2><p class="text-xs leading-5 text-slate-400">Register a namespace you control. New developer apps are drafts; com.almaxcloud.* is reserved for system apps.</p></article>
+                        <article class="glass-panel border-core-border rounded-xl border p-5"><p class="text-core-cyan font-mono text-xs uppercase">2 · Boot</p><h2 class="mb-2 mt-2 font-semibold text-white">Initialize X-Engine</h2><p class="text-xs leading-5 text-slate-400">Pass the published namespace and issued app token to new_app(), then call auth_check() for session restore or Core X sign in.</p></article>
+                        <article class="glass-panel border-core-border rounded-xl border p-5"><p class="text-core-cyan font-mono text-xs uppercase">3 · Request</p><h2 class="mb-2 mt-2 font-semibold text-white">Use authorized services</h2><p class="text-xs leading-5 text-slate-400">Signed-in requests use a Sanctum bearer token. OS services also check app installation, consent, workspace access, and license as required.</p></article>
                     </div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5">
+                        <h2 class="mb-2 text-lg font-bold text-white">API base URL</h2>
+                        <p class="text-sm leading-6 text-slate-300">Paths use <code class="text-core-cyan">/api/v1</code>. The CLI defaults to <code class="text-core-cyan">http://127.0.0.1:8000</code> on localhost and <code class="text-core-cyan">https://api.almaxcloud.net</code> otherwise. Core X network configuration can override the API base URL. Use HTTPS outside localhost.</p>
+                    </div>
+                    <div class="border-core-border flex justify-end border-t pt-6"><button class="text-core-cyan text-xs font-semibold hover:underline" @click="navigateTo('quickstart')">Start with the quickstart →</button></div>
+                </section>
 
-                    <!-- Code Example Box -->
-                    <div class="glass-panel border-core-border overflow-hidden rounded-xl border">
-                        <div class="border-core-border flex items-center justify-between border-b bg-slate-950 px-4 py-3">
-                            <div class="flex items-center space-x-2">
-                                <span class="h-3 w-3 rounded-full bg-rose-500/80"></span>
-                                <span class="h-3 w-3 rounded-full bg-amber-500/80"></span>
-                                <span class="h-3 w-3 rounded-full bg-emerald-500/80"></span>
-                                <span class="ml-2 font-mono text-xs text-slate-400">xengine.js</span>
-                            </div>
-                            <div class="flex space-x-1">
-                                <button class="rounded px-2.5 py-1 font-mono text-[11px] transition-colors" @click="selectedLanguage = 'javascript'" :class="selectedLanguage === 'javascript' ? 'bg-core-cyan text-black font-semibold' : 'bg-slate-900 text-slate-400 hover:text-white'">JS/TS</button>
-                                <button class="rounded px-2.5 py-1 font-mono text-[11px] transition-colors" @click="selectedLanguage = 'curl'" :class="selectedLanguage === 'curl' ? 'bg-core-cyan text-black font-semibold' : 'bg-slate-900 text-slate-400 hover:text-white'">cURL</button>
-                            </div>
-                        </div>
-                        <div class="group relative overflow-x-auto bg-black/90 p-4 font-mono text-xs text-slate-300">
-                            <button class="absolute right-3 top-3 flex items-center space-x-1.5 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[10px] text-slate-300 transition-colors hover:bg-slate-700" @click="copySnippet()">
-                                <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3"></path>
-                                </svg>
-                                <span>Copy</span>
-                            </button>
-                            <pre x-show="selectedLanguage === 'javascript'"><span class="text-purple-400">import</span> XEngine, { Products, Sales, Staffs } <span class="text-purple-400">from</span> <span class="text-emerald-300">"@almaxcloud/core-x"</span>;
+                <section class="animate-fadeIn space-y-8" x-show="activeDocId === 'quickstart'">
+                    <div class="border-core-border border-b pb-6"><span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Getting started</span><h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Quickstart</h1><p class="text-sm text-slate-400">Install the browser package, boot a published app, then let Core X manage the account session.</p></div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-3 font-semibold text-white">Install</h2><pre class="overflow-x-auto rounded-lg bg-slate-950 p-4 font-mono text-xs text-emerald-300">npm install @almaxcloud/core-x</pre></div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5">
+                        <h2 class="mb-3 font-semibold text-white">Boot and authenticate</h2>
+                        <pre class="overflow-x-auto rounded-lg bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-200"><code>import XEngine from "@almaxcloud/core-x";
 
-<span class="text-purple-400">const</span> xengine = XEngine();
-<span class="text-purple-400">await</span> xengine.new_app(
-  <span class="text-emerald-300">"com.your.app.namespace"</span>,
-  <span class="text-emerald-300">"APPLICATION_PUBLIC_KEY"</span>
+const corex = XEngine();
+const boot = await corex.new_app(
+  "com.example.inventory",
+  "APP_TOKEN_FROM_XDEV"
+);
+if (!boot.success) throw new Error("Core X app boot failed");
+
+// Restores the saved session or opens the Core X sign-in flow.
+await corex.auth_check();
+
+// Signed-in account endpoint.
+const account = await corex.post("api/v1/auth/me");
+console.log(account);</code></pre>
+                        <p class="mt-3 text-xs leading-5 text-slate-400">The boot route requires a published namespace, a non-empty xtoken, and an active developer account. X-Engine stores app boot and session values in IndexedDB. Protect user bearer tokens and private developer credentials.</p>
+                    </div>
+                    <div class="border-core-border flex justify-between border-t pt-6"><button class="text-xs text-slate-400 hover:text-white" @click="navigateTo('overview')">Previous: Overview</button><button class="text-core-cyan text-xs font-semibold hover:underline" @click="navigateTo('auth')">Next: Authentication</button></div>
+                </section>
+
+                <section class="animate-fadeIn space-y-8" x-show="activeDocId === 'auth'">
+                    <div class="border-core-border border-b pb-6"><span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Identity and access</span><h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Authentication and app consent</h1><p class="text-sm leading-6 text-slate-400">Core X sign in issues a Sanctum bearer token. The SDK stores the session and sends app headers on requests.</p></div>
+                    <div class="grid gap-4 lg:grid-cols-2">
+                        <article class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-2 font-semibold text-white">Headers used by the SDK</h2><ul class="space-y-2 text-xs leading-5 text-slate-300"><li><code class="text-core-cyan">Authorization: Bearer &lt;session-token&gt;</code> authenticates user-session routes.</li><li><code class="text-core-cyan">XSource: &lt;app-namespace&gt;</code> identifies the app on authentication requests.</li><li><code class="text-core-cyan">X-Authorization: Bearer &lt;app-token&gt;</code> is sent when an app token is configured.</li><li>JSON uses <code class="text-core-cyan">Accept: application/json</code> and <code class="text-core-cyan">Content-Type: application/json</code>.</li></ul></article>
+                        <article class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-2 font-semibold text-white">Session lifecycle</h2><ol class="list-inside list-decimal space-y-2 text-xs leading-5 text-slate-300"><li><code class="text-core-cyan">new_app(namespace, xtoken)</code> boots a published app.</li><li><code class="text-core-cyan">auth_check()</code> restores the session or opens sign in.</li><li><code class="text-core-cyan">auth_check(true)</code> checks quietly without opening the sign-in modal.</li><li><code class="text-core-cyan">logout()</code> clears local auth and asks the API to revoke the token.</li></ol></article>
+                    </div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-3 font-semibold text-white">Install and consent</h2><p class="mb-3 text-xs leading-5 text-slate-300">Core X loads the signed-in catalog with <code class="text-core-cyan">GET /api/v1/os/apps/bootstrap</code>. Accept the Core X policy and optionally install recommended system apps with <code class="text-core-cyan">POST /api/v1/os/apps/consent</code>. Uninstall uses <code class="text-core-cyan">DELETE /api/v1/os/apps/{appId}/installation</code>; Core X itself is protected.</p><pre class="overflow-x-auto rounded-lg bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-200"><code>await corex.post("api/v1/os/apps/consent", {
+  accept_corex: true,
+  recommended_app_ids: [12, 18]
+});</code></pre><p class="mt-3 text-xs leading-5 text-slate-400">Recommended apps must be published system apps. Installing them requires a licensed active workspace; app services check installation and current consent.</p></div>
+                    <div class="border-core-border flex justify-between border-t pt-6"><button class="text-xs text-slate-400 hover:text-white" @click="navigateTo('quickstart')">Previous: Quickstart</button><button class="text-core-cyan text-xs font-semibold hover:underline" @click="navigateTo('windows-api')">Next: API reference</button></div>
+                </section>
+
+                <section class="animate-fadeIn space-y-8" x-show="activeDocId === 'windows-api'">
+                    <div class="border-core-border border-b pb-6"><span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Laravel API · v1</span><h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Confirmed API endpoints</h1><p class="text-sm leading-6 text-slate-400">Paths below are relative to <code class="text-core-cyan">/api/v1</code>. User-session routes require Sanctum bearer auth. OS app services additionally check Core X source, app installation and consent, workspace access, and license where specified.</p></div>
+                    <div class="glass-panel border-core-border overflow-hidden rounded-xl border"><div class="border-core-border border-b bg-slate-950 px-4 py-3"><h2 class="font-semibold text-white">Public boot and account</h2></div><div class="overflow-x-auto"><table class="w-full min-w-[650px] text-left text-xs"><thead class="border-core-border border-b font-mono text-slate-400"><tr><th class="p-3">Method</th><th class="p-3">Path</th><th class="p-3">Purpose</th></tr></thead><tbody class="divide-core-border divide-y text-slate-300"><tr><td class="p-3 text-emerald-400">POST</td><td class="p-3 font-mono text-core-cyan">/app/boot/{xnamespace}</td><td class="p-3">Boot published app; body requires xtoken. 10 requests/minute throttle.</td></tr><tr><td class="p-3 text-emerald-400">POST</td><td class="p-3 font-mono text-core-cyan">/apps/data/{xnamespace}</td><td class="p-3">Read published app profile data.</td></tr><tr><td class="p-3 text-emerald-400">POST</td><td class="p-3 font-mono text-core-cyan">/auth/login</td><td class="p-3">Email/password; XSource must identify a published app. Throttled.</td></tr><tr><td class="p-3 text-emerald-400">POST</td><td class="p-3 font-mono text-core-cyan">/auth/register</td><td class="p-3">Name, email, password; XSource must identify a published app. System app registration is restricted to Core X. Throttled.</td></tr><tr><td class="p-3 text-emerald-400">GET</td><td class="p-3 font-mono text-core-cyan">/geo/all</td><td class="p-3">Country, state, and city data.</td></tr></tbody></table></div></div>
+                    <div class="glass-panel border-core-border overflow-hidden rounded-xl border"><div class="border-core-border border-b bg-slate-950 px-4 py-3"><h2 class="font-semibold text-white">Core X account, setup, and app catalog</h2></div><div class="overflow-x-auto"><table class="w-full min-w-[650px] text-left text-xs"><thead class="border-core-border border-b font-mono text-slate-400"><tr><th class="p-3">Method</th><th class="p-3">Path</th><th class="p-3">Purpose / access</th></tr></thead><tbody class="divide-core-border divide-y text-slate-300"><tr><td class="p-3 text-sky-400">POST</td><td class="p-3 font-mono text-core-cyan">/auth/me · /auth/logout</td><td class="p-3">Read account or revoke current token; user session.</td></tr><tr><td class="p-3 text-sky-400">GET</td><td class="p-3 font-mono text-core-cyan">/os/apps/bootstrap</td><td class="p-3">Load app catalog and this user’s installation/consent state.</td></tr><tr><td class="p-3 text-sky-400">POST</td><td class="p-3 font-mono text-core-cyan">/os/apps/consent</td><td class="p-3">Accept Core X and optionally install recommended apps.</td></tr><tr><td class="p-3 text-rose-400">DELETE</td><td class="p-3 font-mono text-core-cyan">/os/apps/{appId}/installation</td><td class="p-3">Uninstall app from this account; Core X cannot be removed.</td></tr><tr><td class="p-3 text-sky-400">GET</td><td class="p-3 font-mono text-core-cyan">/os/setup</td><td class="p-3">Core X installed and consented; inspect workspaces and license state.</td></tr><tr><td class="p-3 text-sky-400">POST</td><td class="p-3 font-mono text-core-cyan">/os/setup/clients</td><td class="p-3">Create a client/workspace.</td></tr><tr><td class="p-3 text-sky-400">POST</td><td class="p-3 font-mono text-core-cyan">/os/setup/client/switch</td><td class="p-3">Switch to an accessible client.</td></tr><tr><td class="p-3 text-sky-400">POST</td><td class="p-3 font-mono text-core-cyan">/os/setup/license/activate</td><td class="p-3">Activate a valid, unexpired key for the active workspace.</td></tr><tr><td class="p-3 text-sky-400">POST</td><td class="p-3 font-mono text-core-cyan">/os/setup/license/purchase</td><td class="p-3">Initialize Paystack checkout for eligible workspace owner.</td></tr></tbody></table></div><p class="border-core-border border-t p-4 text-xs leading-5 text-slate-400">Core X app services require <code class="text-core-cyan">XSource: com.almaxcloud.corex</code>. Non-Core X apps additionally require Core X consent, accessible active workspace, active Core X license, and target app installation/current consent.</p></div>
+                    <div class="glass-panel border-core-border overflow-hidden rounded-xl border"><div class="border-core-border border-b bg-slate-950 px-4 py-3"><h2 class="font-semibold text-white">XDev and Files</h2></div><div class="overflow-x-auto"><table class="w-full min-w-[650px] text-left text-xs"><thead class="border-core-border border-b font-mono text-slate-400"><tr><th class="p-3">Method</th><th class="p-3">Path</th><th class="p-3">Purpose / access</th></tr></thead><tbody class="divide-core-border divide-y text-slate-300"><tr><td class="p-3 text-sky-400">GET / POST</td><td class="p-3 font-mono text-core-cyan">/os/developer/</td><td class="p-3">XDev installed and consented; inspect or create developer profile.</td></tr><tr><td class="p-3 text-emerald-400">POST / PUT</td><td class="p-3 font-mono text-core-cyan">/os/developer/apps[/{appId}]</td><td class="p-3">Create a draft app or update an owned app.</td></tr><tr><td class="p-3 text-emerald-400">POST</td><td class="p-3 font-mono text-core-cyan">/os/developer/apps/{appId}/policies</td><td class="p-3">Create app consent policy. com.almaxcloud.* is reserved.</td></tr><tr><td class="p-3 text-sky-400">GET</td><td class="p-3 font-mono text-core-cyan">/os/files?parent_id=&amp;page= · /os/folders · /os/trash</td><td class="p-3">Files app installed and consented; list folders or trash.</td></tr><tr><td class="p-3 text-emerald-400">POST</td><td class="p-3 font-mono text-core-cyan">/os/files/folders · /os/files/text · /os/files</td><td class="p-3">Create folder, create text file, or upload multipart file.</td></tr><tr><td class="p-3 text-sky-400">GET / PUT</td><td class="p-3 font-mono text-core-cyan">/os/files/{item}/content</td><td class="p-3">Read or write text content.</td></tr><tr><td class="p-3 text-sky-400">GET</td><td class="p-3 font-mono text-core-cyan">/os/files/{item}/download</td><td class="p-3">Download an owned file.</td></tr><tr><td class="p-3 text-sky-400">PUT / POST / DELETE</td><td class="p-3 font-mono text-core-cyan">/os/files/{item} · /copy · /os/trash/{item}/restore · /os/trash/{item}</td><td class="p-3">Rename/move, copy, trash, restore, or permanently purge.</td></tr></tbody></table></div></div>
+                    <div class="glass-panel border-core-border overflow-hidden rounded-xl border"><div class="border-core-border border-b bg-slate-950 px-4 py-3"><h2 class="font-semibold text-white">XStore</h2></div><div class="overflow-x-auto"><table class="w-full min-w-[650px] text-left text-xs"><thead class="border-core-border border-b font-mono text-slate-400"><tr><th class="p-3">Method</th><th class="p-3">Path</th><th class="p-3">Purpose</th></tr></thead><tbody class="divide-core-border divide-y text-slate-300"><tr><td class="p-3 text-sky-400">GET</td><td class="p-3 font-mono text-core-cyan">/os/store/bootstrap</td><td class="p-3">Load store setup data.</td></tr><tr><td class="p-3 text-sky-400">GET</td><td class="p-3 font-mono text-core-cyan">/os/store/analytics</td><td class="p-3">Load store analytics.</td></tr><tr><td class="p-3 text-sky-400">GET</td><td class="p-3 font-mono text-core-cyan">/os/store/products</td><td class="p-3">List products for the active client workspace.</td></tr><tr><td class="p-3 text-emerald-400">POST</td><td class="p-3 font-mono text-core-cyan">/os/store/products</td><td class="p-3">Create product; available stock is server-managed.</td></tr><tr><td class="p-3 text-sky-400">GET / PUT / DELETE</td><td class="p-3 font-mono text-core-cyan">/os/store/products/{product}</td><td class="p-3">Read, update, or archive a product.</td></tr><tr><td class="p-3 text-emerald-400">POST / DELETE</td><td class="p-3 font-mono text-core-cyan">/os/store/products/{product}/media[/{media}]</td><td class="p-3">Upload or remove product media.</td></tr><tr><td class="p-3 text-emerald-400">POST</td><td class="p-3 font-mono text-core-cyan">/os/store/categories</td><td class="p-3">Create a category.</td></tr><tr><td class="p-3 text-sky-400">GET / POST</td><td class="p-3 font-mono text-core-cyan">/os/store/procurements[/{stock}/receive] · /expenditures</td><td class="p-3">Manage procurement, receive stock, or list/create expenditure journals.</td></tr></tbody></table></div><p class="border-core-border border-t p-4 text-xs leading-5 text-slate-400">XStore routes require the installed and consented XStore app, signed-in Core X session, active workspace, and active Core X license. Record quantities through procurement/stock workflows.</p></div>
+                    <p class="text-xs leading-5 text-slate-500">Other authenticated route families include staff, sales, roles, devices, signatures, and profile resolution. Use the Laravel route table and controller validation for the complete deployed surface and payload rules.</p>
+                    <div class="border-core-border flex justify-between border-t pt-6"><button class="text-xs text-slate-400 hover:text-white" @click="navigateTo('auth')">Previous: Authentication</button><button class="text-core-cyan text-xs font-semibold hover:underline" @click="navigateTo('api-playground')">Next: Request examples</button></div>
+                </section>
+
+                <section class="animate-fadeIn space-y-8" x-show="activeDocId === 'api-playground'">
+                    <div class="border-core-border border-b pb-6"><span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Request examples</span><h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Call the API with X-Engine</h1><p class="text-sm leading-6 text-slate-400">These examples show implemented SDK methods and request shapes. This page does not send live API requests.</p></div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-3 font-semibold text-white">SDK request helpers</h2><pre class="overflow-x-auto rounded-lg bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-200"><code>// Authenticated catalog endpoint.
+const catalog = await corex.get("api/v1/os/apps/bootstrap");
+
+// Setup and XStore routes require Core X service context.
+const created = await corex.post("api/v1/os/setup/clients", {
+  name: "Example Workspace"
+});
+const updated = await corex.put("api/v1/os/store/products/42", {
+  sale_price: 25
+});
+await corex.delete("api/v1/os/store/products/42");</code></pre><p class="mt-3 text-xs leading-5 text-slate-400">get(), getBlob(), post(), put(), and delete() accept paths and optional fetch options. POST/PUT take a payload. Responses are parsed as JSON, Blob, or null; non-2xx responses throw with status and status text.</p></div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-3 font-semibold text-white">Raw HTTP login example</h2><pre class="overflow-x-auto rounded-lg bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-200"><code>curl -X POST "http://127.0.0.1:8000/api/v1/auth/login" \
+  -H "Accept: application/json" \
+  -H "Content-Type: application/json" \
+  -H "XSource: com.example.inventory" \
+  -d '{"email":"person@example.com","password":"YOUR_PASSWORD"}'</code></pre><p class="mt-3 text-xs leading-5 text-slate-400">Use the deployed HTTPS API origin in production. Login requires XSource to name a published app.</p></div>
+                    <div class="border-core-border flex justify-between border-t pt-6"><button class="text-xs text-slate-400 hover:text-white" @click="navigateTo('windows-api')">Previous: API reference</button><button class="text-core-cyan text-xs font-semibold hover:underline" @click="navigateTo('database')">Next: Browser storage</button></div>
+                </section>
+
+                <section class="animate-fadeIn space-y-8" x-show="activeDocId === 'xconnect'">
+                    <div class="border-core-border border-b pb-6">
+                        <span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Messaging and calls</span>
+                        <h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">X-Connect API</h1>
+                        <p class="text-sm leading-6 text-slate-400">Routes are under <code class="text-core-cyan">/api/v1/os/connect</code>. They require an authenticated Core X session, valid X-Connect license, installed and consented X-Connect app, and Core X source context. The route group applies throttles. Use the X-Engine request helpers for authenticated calls.</p>
+                    </div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5">
+                        <h2 class="mb-3 text-lg font-semibold text-white">Persisted direct messages and files</h2>
+                        <ul class="space-y-2 text-xs leading-5 text-slate-300">
+                            <li><code class="text-core-cyan">GET /messages</code> lists recent direct conversations. <code class="text-core-cyan">GET /messages/{recipient}?page=&amp;per_page=</code> loads history (per_page max 100).</li>
+                            <li><code class="text-core-cyan">GET /files?q=&amp;per_page=</code> lists the signed-in user's visible files (per_page max 50). Returned file IDs can be attached to messages.</li>
+                            <li><code class="text-core-cyan">POST /messages</code> accepts recipient, optional text, and optional file_ids (up to 10). Text or a file is required; the recipient must have public visibility.</li>
+                            <li><code class="text-core-cyan">GET /files/{item}/download</code> downloads an owned file. <code class="text-core-cyan">GET /files/shared/{token}/download</code> downloads a recipient's shared file; the token is checked against the authenticated user's FileShare.</li>
+                        </ul>
+                        <p class="my-3 text-xs leading-5 text-slate-400">Messages persist as Message records, attachments as ChatAttachment records, and recipient read access as FileShare records. Message history returns attachment metadata and download_url.</p>
+                        <pre class="overflow-x-auto rounded-lg bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-200"><code>const files = await corex.get("api/v1/os/connect/files?per_page=50");
+const sent = await corex.post("api/v1/os/connect/messages", {
+  recipient: "@USER_UUID",
+  text: "Here is the document",
+  file_ids: [files.data.files[0].id]
+});
+const message = sent.data.message;
+const fileBlob = await corex.getBlob(message.attachments[0].download_url);</code></pre>
+                        <p class="text-xs leading-5 text-slate-500">X-Engine get()/post() return parsed JSON; getBlob() returns a Blob using the saved authorization headers.</p>
+                    </div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5">
+                        <h2 class="mb-3 text-lg font-semibold text-white">Audio, video, and group calls</h2>
+                        <ul class="space-y-2 text-xs leading-5 text-slate-300">
+                            <li><code class="text-core-cyan">POST /calls/invite</code> accepts recipient and mode (audio or video); response includes call_id and expires_at.</li>
+                            <li><code class="text-core-cyan">POST /calls/{callId}/signals</code> accepts type (offer, answer, ice-candidate, reject, hangup) and payload. SDP is nested under payload.sdp.</li>
+                            <li><code class="text-core-cyan">POST /calls/groups</code> accepts recipient_ids (2–7 distinct invitees) and mode (audio or video).</li>
+                            <li><code class="text-core-cyan">POST /calls/groups/{callId}/join</code>, <code class="text-core-cyan">/leave</code>, and <code class="text-core-cyan">/heartbeat</code> accept an empty JSON body to join/accept, leave/decline, or renew a joined participant's call lease.</li>
+                            <li><code class="text-core-cyan">POST /calls/groups/{callId}/signals</code> accepts target, type (offer, answer, ice-candidate), and payload for joined participants.</li>
+                        </ul>
+                        <p class="my-3 text-xs leading-5 text-slate-400">WebRTC media is negotiated client-side; the API creates call sessions and relays validated signals. Participants must be online and reachable; group creation also requires an active licensed workspace. GET /bootstrap returns Reverb configuration and ICE servers.</p>
+                        <pre class="overflow-x-auto rounded-lg bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-200"><code>const invite = await corex.post("api/v1/os/connect/calls/invite", {
+  recipient: "@USER_UUID",
+  mode: "video"
+});
+const callId = invite.data.call_id;
+
+await corex.post(
+  "api/v1/os/connect/calls/" + encodeURIComponent(callId) + "/signals",
+  { type: "offer", payload: { sdp: localDescription.toJSON() } }
 );
 
-<span class="text-purple-400">await</span> xengine.auth_check();
-<span class="text-slate-500">// Opens the ALmax sign-in / registration modal when no session is stored.</span>
-
-<span class="text-purple-400">const</span> products = Products();
-<span class="text-purple-400">await</span> products.load_products();
-<span class="text-slate-500">// GET or POST data through the authenticated API client.</span></pre>
-
-                            <pre style="display: none;" x-show="selectedLanguage === 'curl'"><span class="text-slate-500"># Verify an authenticated Sanctum bearer token</span>
-curl https://api.almaxcloud.com/api/v1/auth/verify \
-  -H <span class="text-emerald-300">"Accept: application/json"</span> \
-  -H <span class="text-emerald-300">"Authorization: Bearer YOUR_TOKEN"</span></pre>
-                        </div>
+const group = await corex.post("api/v1/os/connect/calls/groups", {
+  recipient_ids: ["@USER_UUID_1", "@USER_UUID_2"],
+  mode: "video"
+});</code></pre>
                     </div>
-
-                    <!-- Next Steps Footer -->
-                    <div class="border-core-border flex items-center justify-between border-t pt-6">
-                        <span class="text-xs text-slate-500">Last updated: October 2026</span>
-                        <button class="text-core-cyan flex items-center space-x-2 text-xs font-semibold hover:underline" @click="navigateTo('quickstart')">
-                            <span>Next: Quickstart Guide</span>
-                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
-                            </svg>
-                        </button>
+                    <div class="glass-panel border-core-border rounded-xl border p-5">
+                        <h2 class="mb-2 font-semibold text-white">Realtime delivery</h2>
+                        <p class="text-xs leading-5 text-slate-300">GET /bootstrap returns Reverb settings and <code class="text-core-cyan">/api/broadcasting/auth</code>. The client listens on private channel <code class="text-core-cyan">xconnect.user.{user_uuid}</code>; <code class="text-core-cyan">.xconnect.signal</code> carries call signals and <code class="text-core-cyan">.xconnect.message</code> carries direct-message notifications. Use the CLI API object's <code class="text-core-cyan">authorizationHeaders()</code> for private-channel auth.</p>
                     </div>
-                </div>
+                    <div class="border-core-border flex justify-between border-t pt-6"><button class="text-xs text-slate-400 hover:text-white" @click="navigateTo('windows-api')">Previous: API reference</button><button class="text-core-cyan text-xs font-semibold hover:underline" @click="navigateTo('database')">Next: Browser storage</button></div>
+                </section>
 
-                <div class="animate-fadeIn space-y-8" style="display: none;" x-show="activeDocId === 'quickstart'">
-                    <div class="border-core-border border-b pb-6">
-                        <span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Getting Started</span>
-                        <h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Quickstart with X-Engine</h1>
-                        <p class="text-sm text-slate-400">Install the SDK, boot a registered app namespace, and authenticate a user.</p>
+                <section class="animate-fadeIn space-y-8" x-show="activeDocId === 'database'">
+                    <div class="border-core-border border-b pb-6"><span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Browser SDK</span><h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">X-Engine browser storage</h1><p class="text-sm leading-6 text-slate-400">The package uses IndexedDB database xengine for app boot and session state.</p></div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-3 font-semibold text-white">Storage helpers</h2><pre class="overflow-x-auto rounded-lg bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-200"><code>const namespace = await corex.db_get("xnamespace");
+await corex.db_set("is_booted", true, "bool");
+await corex.db_delete("bearer");</code></pre><p class="mt-3 text-xs leading-5 text-slate-400">The current key allowlist includes xnamespace, xtoken, is_booted, x-source, session, bearer, and auth. Use the SDK auth flow rather than manually changing session values.</p></div>
+                    <div class="border-core-border flex justify-between border-t pt-6"><button class="text-xs text-slate-400 hover:text-white" @click="navigateTo('api-playground')">Previous: Request examples</button><button class="text-core-cyan text-xs font-semibold hover:underline" @click="navigateTo('window-context_menu')">Next: SDK helpers</button></div>
+                </section>
+
+                <section class="animate-fadeIn space-y-8" x-show="activeDocId === 'window-context_menu'">
+                    <div class="border-core-border border-b pb-6"><span class="text-core-cyan font-mono text-xs uppercase tracking-wider">SDK helpers</span><h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Auth and app helpers</h1><p class="text-sm leading-6 text-slate-400">XEngine() combines boot, API, and Auth() methods. Helpers() exposes access filtering, geo data, guarded actions, and profile resolution.</p></div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-2 font-semibold text-white">Auth()</h2><p class="text-xs leading-5 text-slate-300">Exports auth state (including auth.wallet), auth_check(safe), logout(), and refresh_user(). auth_check() restores the saved user or opens sign in; logout() clears local state and requests server token revocation.</p></div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-3 font-semibold text-white">Helpers()</h2><pre class="overflow-x-auto rounded-lg bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-200"><code>import XEngine, { Helpers } from "@almaxcloud/core-x";
+
+const app = { ...XEngine(), ...Helpers() };
+await app.use_geo_services();
+app.boot_user_access();
+await app.pin_guard(async () =&gt; {
+  await saveSensitiveChange();
+});
+await app.check_for_x();</code></pre><p class="mt-3 text-xs leading-5 text-slate-400">Helpers() is exported separately and can be mixed into an app object. After auth_check(), expose app.auth.user as app.user for helpers that read user state. pin_guard(callback) checks or creates the user's PIN before running the callback. guard(type, callback) supports pin, password, or otp. boot_user_access() reads this.user.user_access and removes elements whose data-access value is absent.</p></div>
+                    <div class="border-core-border flex justify-between border-t pt-6"><button class="text-xs text-slate-400 hover:text-white" @click="navigateTo('database')">Previous: Browser storage</button><button class="text-core-cyan text-xs font-semibold hover:underline" @click="navigateTo('webhooks')">Next: CLI package</button></div>
+                </section>
+
+                <section class="animate-fadeIn space-y-8" x-show="activeDocId === 'webhooks'">
+                    <div class="border-core-border border-b pb-6"><span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Package reference</span><h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Core X CLI package</h1><p class="text-sm leading-6 text-slate-400">Package @almaxcloud/core-x (v0.1.0) has default export XEngine and named exports Payments, Helpers, Auth, Products, Product, Sales, Staffs, Devices, Procurements, Stock, StockEntry, and api.</p></div>
+                    <div class="grid gap-4 md:grid-cols-2">
+                        <article class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-2 font-semibold text-white">Request functions</h2><p class="mb-3 text-xs leading-5 text-slate-300">api() exposes request(), get(), getBlob(), post(), put(), delete(), and authorizationHeaders(). Helpers().api_req_post(path, payload) is a POST convenience method.</p><pre class="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-xs text-slate-200"><code>import { Helpers } from "@almaxcloud/core-x";
+
+const helpers = Helpers();
+const result = await helpers.api_req_post(
+  "api/v1/client/public/index.json",
+  {}
+);</code></pre></article>
+                        <article class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-2 font-semibold text-white">Product() and Products()</h2><pre class="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-xs leading-6 text-slate-200"><code>import { Product, Products } from "@almaxcloud/core-x";
+
+const products = Products();
+await products.load_store_products();
+
+const product = new Product({
+  name: "Notebook",
+  sale_price: 12,
+  stock_price: 7
+});
+await product.save();</code></pre><p class="mt-3 text-xs leading-5 text-slate-400">Product.list(), find(id), save(), upload_media(), delete_media(), and delete() are implemented. Product writes use XStore. Stock balances are server-managed through stock workflows.</p></article>
                     </div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-2 font-semibold text-white">Interactive terminal</h2><p class="text-xs leading-5 text-slate-300">The package also ships the xengine command-line program. Its interactive terminal uses a separate command interface from the browser SDK methods described here.</p></div>
+                    <div class="border-core-border flex justify-between border-t pt-6"><button class="text-xs text-slate-400 hover:text-white" @click="navigateTo('window-context_menu')">Previous: SDK helpers</button><button class="text-core-cyan text-xs font-semibold hover:underline" @click="navigateTo('errors')">Next: Errors and limits</button></div>
+                </section>
 
-                    <div class="space-y-6 text-sm text-slate-300">
-                        <div class="flex items-start space-x-4">
-                            <div class="border-core-cyan/40 text-core-cyan flex h-8 w-8 shrink-0 items-center justify-center rounded-full border bg-cyan-500/10 font-mono font-bold">1</div>
-                            <div>
-                                <h3 class="mb-1 font-bold text-white">Install the package</h3>
-                                <p class="mb-3 text-xs text-slate-400">The npm package is `@almaxcloud/core-x`; Node.js 20 or newer is required.</p>
-                                <div class="border-core-border text-core-cyan flex items-center justify-between rounded-lg border bg-black/90 p-3 font-mono text-xs">
-                                    <span>npm install @almaxcloud/core-x</span>
-                                    <button class="text-xs text-slate-400 hover:text-white" @click="copyText('npm install @almaxcloud/core-x')">Copy</button>
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="flex items-start space-x-4">
-                            <div class="border-core-cyan/40 text-core-cyan flex h-8 w-8 shrink-0 items-center justify-center rounded-full border bg-cyan-500/10 font-mono font-bold">2</div>
-                            <div>
-                                <h3 class="mb-1 font-bold text-white">Boot an application namespace</h3>
-                                <p class="mb-3 text-xs text-slate-400">Both the namespace and application public key are required.</p>
-                                <div class="border-core-border rounded-lg border bg-black/90 p-4 font-mono text-xs text-slate-300">
-                                    <span class="text-purple-400">import</span> XEngine <span class="text-purple-400">from</span> <span class="text-emerald-300">'@almaxcloud/core-x'</span>;<br><br>
-                                    <span class="text-purple-400">const</span> xengine = XEngine();<br>
-                                    <span class="text-purple-400">await</span> xengine.new_app(<span class="text-emerald-300">'com.your.app'</span>, <span class="text-emerald-300">'APPLICATION_PUBLIC_KEY'</span>);
-                                </div>
-                            </div>
-                        </div>
-
-                        <div class="flex items-start space-x-4">
-                            <div class="border-core-cyan/40 text-core-cyan flex h-8 w-8 shrink-0 items-center justify-center rounded-full border bg-cyan-500/10 font-mono font-bold">3</div>
-                            <div>
-                                <h3 class="mb-1 font-bold text-white">Check authentication</h3>
-                                <p class="mb-3 text-xs text-slate-400">`auth_check()` restores a browser session or opens X-Engine's sign-in and registration modal.</p>
-                                <div class="border-core-border rounded-lg border bg-black/90 p-4 font-mono text-xs text-slate-300">
-                                    <span class="text-purple-400">await</span> xengine.auth_check();<br>
-                                    <span class="text-purple-400">await</span> xengine.logout();
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Footer navigation -->
-                    <div class="border-core-border flex items-center justify-between border-t pt-6">
-                        <button class="flex items-center space-x-1 text-xs text-slate-400 hover:text-white" @click="navigateTo('overview')">
-                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
-                            </svg>
-                            <span>Previous: Overview</span>
-                        </button>
-                        <button class="text-core-cyan flex items-center space-x-1 text-xs font-semibold hover:underline" @click="navigateTo('auth')">
-                            <span>Next: Authentication & Security</span>
-                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
-                            </svg>
-                        </button>
-                    </div>
-                </div>
-
-                <div class="animate-fadeIn space-y-8" style="display: none;" x-show="activeDocId === 'auth'">
-                    <div class="border-core-border border-b pb-6">
-                        <span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Security</span>
-                        <h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Authentication & X-Engine Sessions</h1>
-                        <p class="text-sm text-slate-400">Core-X uses Laravel Sanctum bearer tokens for authenticated API resources.</p>
-                    </div>
-
-                    <div class="space-y-4 text-sm text-slate-300">
-                        <h3 class="text-lg font-bold text-white">Login and registration</h3>
-                        <p class="text-xs leading-relaxed text-slate-400">`POST /api/v1/auth/login` and `POST /api/v1/auth/register` require the `XSource` header containing the registered app namespace. Login accepts `email` and `password`; registration accepts `name`, `email`, `password`, and `password_confirmation`. Successful responses contain `data.token` and user profile data.</p>
-
-                        <div class="border-core-border rounded-lg border bg-black/90 p-4 font-mono text-xs text-slate-300">
-                            XSource: com.your.app.namespace<br>
-                            Authorization: Bearer YOUR_SANCTUM_TOKEN
-                        </div>
-
-                        <h3 class="text-lg font-bold text-white">Authenticated session endpoints</h3>
-                        <ul class="list-disc space-y-2 pl-5 text-xs text-slate-400">
-                            <li>`POST /api/v1/auth/me` — current user and token details</li>
-                            <li>`GET /api/v1/auth/verify` — lightweight authentication ping</li>
-                            <li>`GET /api/v1/auth/devices` — active device sessions</li>
-                            <li>`POST /api/v1/auth/logout` — revoke the current token</li>
-                            <li>`DELETE /api/v1/auth/devices/{tokenId}` — revoke one device session</li>
-                            <li>`POST /api/v1/auth/logout-all` — revoke every token for the user</li>
-                        </ul>
-
-                        <div class="glass-panel space-y-1 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-xs text-amber-200">
-                            <div class="flex items-center space-x-2 font-bold"><span>Security Warning</span></div>
-                            <p class="text-slate-300">Do not expose application public keys or bearer tokens in public source code. X-Engine stores browser session data in IndexedDB and sends bearer tokens only to the configured ALmax API client.</p>
-                        </div>
-                    </div>
-
-                    <div class="border-core-border flex items-center justify-between border-t pt-6">
-                        <button class="flex items-center space-x-1 text-xs text-slate-400 hover:text-white" @click="navigateTo('quickstart')"><span>Previous: Quickstart</span></button>
-                        <button class="text-core-cyan flex items-center space-x-1 text-xs font-semibold hover:underline" @click="navigateTo('windows-api')"><span>Next: REST API</span></button>
-                    </div>
-                </div>
-
-                <div class="animate-fadeIn space-y-8" style="display: none;" x-show="activeDocId === 'windows-api'">
-                    <div class="border-core-border border-b pb-6">
-                        <span class="text-core-cyan font-mono text-xs uppercase tracking-wider">REST API</span>
-                        <h1 class="mb-2 text-3xl font-extrabold text-white">Available API Endpoints</h1>
-                        <p class="text-sm text-slate-400">The current `/api/v1` surface is implemented in `routes/api.php`. Protected endpoints require `Authorization: Bearer {token}`.</p>
-                    </div>
-
-                    <div class="space-y-4">
-                        <div class="glass-panel border-core-border overflow-hidden rounded-xl border">
-                            <table class="w-full text-left text-xs">
-                                <thead class="border-core-border border-b bg-slate-950 font-mono text-slate-400">
-                                    <tr>
-                                        <th class="p-3">Method</th>
-                                        <th class="p-3">Endpoint</th>
-                                        <th class="p-3">Purpose</th>
-                                    </tr>
-                                </thead>
-                                <tbody class="divide-core-border divide-y text-slate-300">
-                                    <tr>
-                                        <td class="p-3 font-mono text-emerald-400">POST</td>
-                                        <td class="text-core-cyan p-3 font-mono">/auth/login</td>
-                                        <td class="p-3">Authenticate a namespace user</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="p-3 font-mono text-emerald-400">POST</td>
-                                        <td class="text-core-cyan p-3 font-mono">/auth/register</td>
-                                        <td class="p-3">Create a user for an app namespace</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="p-3 font-mono text-emerald-400">POST</td>
-                                        <td class="text-core-cyan p-3 font-mono">/app/boot/{xnamespace}</td>
-                                        <td class="p-3">Boot an application namespace</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="p-3 font-mono text-emerald-400">POST</td>
-                                        <td class="text-core-cyan p-3 font-mono">/apps/data/{xnamespace}</td>
-                                        <td class="p-3">Load public application data</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="p-3 font-mono text-sky-400">POST</td>
-                                        <td class="text-core-cyan p-3 font-mono">/auth/me · /auth/verify</td>
-                                        <td class="p-3">Read user context or verify a token</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="p-3 font-mono text-emerald-400">POST</td>
-                                        <td class="text-core-cyan p-3 font-mono">/products/get/all</td>
-                                        <td class="p-3">List authenticated product data</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="p-3 font-mono text-emerald-400">POST</td>
-                                        <td class="text-core-cyan p-3 font-mono">/products/save/{uuid}</td>
-                                        <td class="p-3">Create or update a product</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="p-3 font-mono text-emerald-400">POST</td>
-                                        <td class="text-core-cyan p-3 font-mono">/products/find/{uuid}</td>
-                                        <td class="p-3">Find a product</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="p-3 font-mono text-emerald-400">POST</td>
-                                        <td class="text-core-cyan p-3 font-mono">/products/upload/media/{uuid}</td>
-                                        <td class="p-3">Upload product media</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="p-3 font-mono text-emerald-400">POST</td>
-                                        <td class="text-core-cyan p-3 font-mono">/client/store/{uuid}/devices/*</td>
-                                        <td class="p-3">Create or list store devices</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="p-3 font-mono text-emerald-400">POST</td>
-                                        <td class="text-core-cyan p-3 font-mono">/client/store/sales/{uuid}/all</td>
-                                        <td class="p-3">List store sales</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="p-3 font-mono text-emerald-400">POST</td>
-                                        <td class="text-core-cyan p-3 font-mono">/client/staffs/{uuid}/all</td>
-                                        <td class="p-3">List store staff</td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-                        <p class="text-xs text-slate-400">Additional implemented routes cover journals, procurement, OSINT/profile resolution, signatures, bot/device management, and realtor media/profile actions. Use the route table as the source of truth while this documentation is expanded.</p>
-                    </div>
-
-                    <div class="border-core-border flex items-center justify-between border-t pt-6">
-                        <button class="flex items-center space-x-1 text-xs text-slate-400 hover:text-white" @click="navigateTo('auth')"><span>Previous: Authentication</span></button>
-                        <button class="text-core-cyan flex items-center space-x-1 text-xs font-semibold hover:underline" @click="navigateTo('api-playground')"><span>Next: API Playground</span></button>
-                    </div>
-                </div>
-
-                <div class="animate-fadeIn space-y-8" id="playground" style="display: none;" x-show="activeDocId === 'api-playground'">
-                    <div class="border-core-border border-b pb-6">
-                        <span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Interactive Sandbox</span>
-                        <h1 class="mb-2 mt-1 text-3xl font-extrabold text-white">Core-X API Playground</h1>
-                        <p class="text-sm text-slate-400">Test Core-X OS endpoints in real-time. Simulated responses replicate live ALmax Cloud daemon behavior.</p>
-                    </div>
-
-                    <!-- Playground Interface Grid -->
-                    <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                        <!-- Request Panel -->
-                        <div class="glass-panel border-core-border space-y-4 rounded-xl border p-5">
-                            <div class="flex items-center justify-between">
-                                <h3 class="font-mono text-sm font-bold uppercase tracking-wider text-white">Request Configuration</h3>
-                                <span class="rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-400">Mock Sandbox Active</span>
-                            </div>
-
-                            <!-- Method & URL Selector -->
-                            <div class="flex space-x-2">
-                                <select class="border-core-border text-core-cyan rounded-lg border bg-slate-900 px-3 py-2 font-mono text-xs focus:outline-none" x-model="playgroundMethod">
-                                    <option>GET</option>
-                                    <option>POST</option>
-                                    <option>PUT</option>
-                                    <option>DELETE</option>
-                                </select>
-                                <input class="border-core-border flex-1 rounded-lg border bg-slate-900 px-3 py-2 font-mono text-xs text-slate-200 focus:outline-none" type="text" x-model="playgroundUrl">
-                            </div>
-
-                            <!-- Payload JSON Editor -->
-                            <div>
-                                <label class="mb-1.5 block font-mono text-xs text-slate-400">Request Payload (JSON)</label>
-                                <textarea class="border-core-border focus:border-core-cyan/50 w-full rounded-lg border bg-slate-950 p-3 font-mono text-xs text-slate-200 focus:outline-none" x-model="playgroundParams" rows="6"></textarea>
-                            </div>
-
-                            <!-- Send Request Button -->
-                            <button class="bg-core-cyan flex w-full items-center justify-center space-x-2 rounded-lg py-2.5 text-xs font-semibold text-white shadow-[0_0_15px_rgba(0,240,255,0.3)] transition-colors hover:bg-cyan-400" @click="sendPlaygroundRequest()">
-                                <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path>
-                                </svg>
-                                <span x-text="playgroundLoading ? 'Executing Daemon Request...' : 'Send API Request'"></span>
-                            </button>
-                        </div>
-
-                        <!-- Response Panel -->
-                        <div class="glass-panel border-core-border flex flex-col space-y-4 rounded-xl border p-5">
-                            <div class="flex items-center justify-between">
-                                <h3 class="font-mono text-sm font-bold uppercase tracking-wider text-white">Response Payload</h3>
-                                <div class="flex items-center space-x-2 font-mono text-xs" x-show="playgroundResponse">
-                                    <span class="text-emerald-400">200 OK</span>
-                                    <span class="text-slate-500">•</span>
-                                    <span class="text-slate-400">142ms</span>
-                                </div>
-                            </div>
-
-                            <div class="border-core-border max-h-72 flex-1 overflow-y-auto rounded-lg border bg-slate-950 p-4 font-mono text-xs text-slate-300">
-                                <template x-if="playgroundLoading">
-                                    <div class="text-core-cyan flex items-center justify-center space-x-3 py-16">
-                                        <svg class="h-5 w-5 animate-spin" fill="none" viewBox="0 0 24 24">
-                                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
-                                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"></path>
-                                        </svg>
-                                        <span>Communicating with Core-X gateway...</span>
-                                    </div>
-                                </template>
-                                <template x-if="!playgroundLoading && playgroundResponse">
-                                    <pre class="text-core-cyan" x-text="JSON.stringify(playgroundResponse, null, 2)"></pre>
-                                </template>
-                                <template x-if="!playgroundLoading && !playgroundResponse">
-                                    <div class="py-16 text-center text-slate-600">
-                                        Click "Send API Request" to test endpoint execution.
-                                    </div>
-                                </template>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Feedback Control Widget -->
-                    <div class="glass-panel border-core-border mt-8 flex flex-col items-center justify-between gap-4 rounded-xl border p-6 sm:flex-row">
-                        <div>
-                            <h4 class="mb-1 text-sm font-bold text-white">Was this documentation helpful?</h4>
-                            <p class="text-xs text-slate-400">Help us improve the Core-X developer portal experience.</p>
-                        </div>
-                        <div class="flex items-center space-x-3">
-                            <button class="border-core-border hover:border-core-cyan flex items-center space-x-2 rounded-lg border bg-slate-900 px-4 py-2 text-xs text-slate-300 transition-colors" @click="submitFeedback('positive')">
-                                <svg class="h-4 w-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 10h4.764a2 2 0 011.789 2.894l-3.5 7A2 2 0 0115.263 21h-4.017c-.163 0-.326-.02-.485-.06L7 20m7-10V5a2 2 0 00-2-2h-.095c-.5 0-.905.405-.905.905 0 .714-.211 1.412-.608 2.006L7 11v9m7-10h-2M7 20H5a2 2 0 01-2-2v-6a2 2 0 012-2h2.5"></path>
-                                </svg>
-                                <span>Yes, extremely</span>
-                            </button>
-                            <button class="border-core-border flex items-center space-x-2 rounded-lg border bg-slate-900 px-4 py-2 text-xs text-slate-300 transition-colors hover:border-rose-500/50" @click="submitFeedback('negative')">
-                                <svg class="h-4 w-4 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14H5.236a2 2 0 01-1.789-2.894l3.5-7A2 2 0 018.736 3h4.018c.163 0 .326.02.485.06L17 4m-7 10v5a2 2 0 002 2h.095c.5 0 .905-.405.905-.905 0-.714.211-1.412.608-2.006L17 13V4m-7 10h2m5-10h2a2 2 0 012 2v6a2 2 0 01-2 2h-2.5"></path>
-                                </svg>
-                                <span>Needs improvement</span>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="animate-fadeIn space-y-8" style="display: none;" x-show="activeDocId === 'database'">
-                    <div class="border-core-border border-b pb-6">
-                        <span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Storage</span>
-                        <h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">X-Engine IndexedDB</h1>
-                        <p class="text-sm text-slate-400">X-Engine persists boot and session state in an IndexedDB database named `xengine`.</p>
-                    </div>
-                    <div class="space-y-6 text-sm text-slate-300">
-                        <div class="glass-panel border-core-border rounded-xl border p-5">
-                            <h3 class="mb-3 text-lg font-bold text-white">Available engine keys</h3>
-                            <p class="text-xs leading-relaxed text-slate-400">The SDK allowlist currently contains `xnamespace`, `xtoken`, `is_booted`, `x-source`, `session`, `bearer`, and `auth`. Supported formats are `string`, `number`, `bool`, and `array`.</p>
-                        </div>
-                        <div class="glass-panel border-core-border overflow-hidden rounded-xl border">
-                            <div class="bg-black/90 p-4 font-mono text-xs text-slate-300">
-                                <span class="text-purple-400">const</span> namespace = <span class="text-purple-400">await</span> xengine.db_get(<span class="text-emerald-300">"xnamespace"</span>);<br>
-                                <span class="text-purple-400">await</span> xengine.db_set(<span class="text-emerald-300">"is_booted"</span>, <span class="text-purple-400">true</span>, <span class="text-emerald-300">"bool"</span>);<br>
-                                <span class="text-purple-400">await</span> xengine.db_delete(<span class="text-emerald-300">"bearer"</span>);
-                            </div>
-                        </div>
-                        <p class="text-xs text-slate-400">Do not store private secrets in browser storage. Use bearer tokens only for authorized browser/API flows.</p>
-                    </div>
-
-                    <div class="border-core-border flex items-center justify-between border-t pt-6">
-                        <button class="flex items-center space-x-1 text-xs text-slate-400 hover:text-white" @click="navigateTo('api-playground')">
-                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
-                            </svg>
-                            <span>Previous: API Playground</span>
-                        </button>
-                        <button class="text-core-cyan flex items-center space-x-1 text-xs font-semibold hover:underline" @click="navigateTo('webhooks')">
-                            <span>Next: Webhooks & Events</span>
-                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
-                            </svg>
-                        </button>
-                    </div>
-                </div>
-
-                <div class="animate-fadeIn space-y-8" style="display: none;" x-show="activeDocId === 'webhooks'">
-                    <div class="border-core-border border-b pb-6">
-                        <span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Terminal</span>
-                        <h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Core-X CLI</h1>
-                        <p class="text-sm text-slate-400">The package provides an interactive `xengine` terminal as well as browser SDK exports.</p>
-                    </div>
-                    <div class="space-y-4 text-sm text-slate-300">
-                        <div class="border-core-border rounded-lg border bg-black/90 p-4 font-mono text-xs text-slate-300">
-                            npx xengine<br>
-                            npm install -g @almaxcloud/core-x
-                        </div>
-                        <p class="text-xs text-slate-400">The CLI restores a local session from `~/.config/core-x-cli/session.json`, supports interactive login, and stores the device ID and bearer session according to the remember-device option. Keep this file private because it contains the session token.</p>
-                    </div>
-                    <div class="border-core-border flex items-center justify-between border-t pt-6">
-                        <button class="flex items-center space-x-1 text-xs text-slate-400 hover:text-white" @click="navigateTo('database')"><span>Previous: IndexedDB</span></button>
-                        <button class="text-core-cyan hover-underline flex items-center space-x-1 text-xs font-semibold" @click="navigateTo('errors')"><span>Next: Error Handling</span></button>
-                    </div>
-                </div>
-
-                <div class="animate-fadeIn space-y-8" style="display: none;" x-show="activeDocId === 'errors'">
-                    <div class="border-core-border border-b pb-6">
-                        <span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Operations</span>
-                        <h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Sessions & Error Handling</h1>
-                        <p class="text-sm text-slate-400">Understand the currently implemented authentication and HTTP behavior.</p>
-                    </div>
-                    <div class="space-y-6">
-                        <div class="glass-panel border-core-border overflow-hidden rounded-xl border">
-                            <table class="w-full text-left text-xs">
-                                <thead class="border-core-border border-b bg-slate-950 font-mono text-slate-400">
-                                    <tr>
-                                        <th class="p-3">Status</th>
-                                        <th class="p-3">Meaning</th>
-                                        <th class="p-3">Current behavior</th>
-                                    </tr>
-                                </thead>
-                                <tbody class="divide-core-border divide-y text-slate-300">
-                                    <tr>
-                                        <td class="p-3 font-mono text-rose-400">401</td>
-                                        <td class="p-3">Unauthenticated</td>
-                                        <td class="p-3 text-slate-400">Missing or revoked Sanctum bearer token.</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="p-3 font-mono text-amber-400">419</td>
-                                        <td class="p-3">Invalid namespace</td>
-                                        <td class="p-3 text-slate-400">The app `XSource` namespace could not be resolved.</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="p-3 font-mono text-rose-400">422</td>
-                                        <td class="p-3">Validation error</td>
-                                        <td class="p-3 text-slate-400">Login or registration payload failed Laravel validation.</td>
-                                    </tr>
-                                    <tr>
-                                        <td class="p-3 font-mono text-amber-400">429</td>
-                                        <td class="p-3">Too many requests</td>
-                                        <td class="p-3 text-slate-400">Public authentication routes use a 10 requests per minute throttle.</td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-
-                    <div class="border-core-border flex items-center justify-between border-t pt-6">
-                        <button class="flex items-center space-x-1 text-xs text-slate-400 hover:text-white" @click="navigateTo('webhooks')">
-                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
-                            </svg>
-                            <span>Previous: Webhooks</span>
-                        </button>
-                        <button class="text-core-cyan flex items-center space-x-1 text-xs font-semibold hover:underline" @click="navigateTo('overview')">
-                            <span>Back to Overview</span>
-                            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18"></path>
-                            </svg>
-                        </button>
-                    </div>
-                </div>
-
+                <section class="animate-fadeIn space-y-8" x-show="activeDocId === 'errors'">
+                    <div class="border-core-border border-b pb-6"><span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Operations</span><h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Errors and request limits</h1><p class="text-sm leading-6 text-slate-400">The API uses HTTP status codes. The CLI request helper throws for non-2xx responses.</p></div>
+                    <div class="glass-panel border-core-border overflow-hidden rounded-xl border"><table class="w-full text-left text-xs"><thead class="border-core-border border-b bg-slate-950 font-mono text-slate-400"><tr><th class="p-3">Status</th><th class="p-3">Meaning</th><th class="p-3">Typical cause</th></tr></thead><tbody class="divide-core-border divide-y text-slate-300"><tr><td class="p-3 text-rose-400">401</td><td class="p-3">Unauthenticated</td><td class="p-3 text-slate-400">Missing/revoked session or missing app boot token.</td></tr><tr><td class="p-3 text-amber-400">403</td><td class="p-3">Forbidden</td><td class="p-3 text-slate-400">Missing app consent, workspace permission, developer access, or license.</td></tr><tr><td class="p-3 text-amber-400">409</td><td class="p-3">Conflict</td><td class="p-3 text-slate-400">Required workspace or setup state is incomplete.</td></tr><tr><td class="p-3 text-amber-400">419</td><td class="p-3">Invalid namespace</td><td class="p-3 text-slate-400">XSource does not resolve to a published app.</td></tr><tr><td class="p-3 text-amber-400">422</td><td class="p-3">Validation error</td><td class="p-3 text-slate-400">Payload or license key failed validation.</td></tr><tr><td class="p-3 text-amber-400">429</td><td class="p-3">Rate limited</td><td class="p-3 text-slate-400">Route limit exceeded; public auth routes use 10/minute.</td></tr></tbody></table></div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-2 font-semibold text-white">Confirm deployed routes</h2><p class="text-xs leading-5 text-slate-300">Routes may differ by deployment. In the API Laravel project, run <code class="text-core-cyan">php artisan route:list --path=api/v1</code> and inspect controller validation before depending on fields or response details.</p></div>
+                    <div class="border-core-border flex justify-between border-t pt-6"><button class="text-xs text-slate-400 hover:text-white" @click="navigateTo('webhooks')">Previous: CLI package</button><button class="text-core-cyan text-xs font-semibold hover:underline" @click="navigateTo('overview')">Back to Overview</button></div>
+                </section>
             </main>
         </div>
 
@@ -906,12 +479,6 @@ curl https://api.almaxcloud.com/api/v1/auth/verify \
                     toastMessage: '',
                     toastVisible: false,
 
-                    // Playground State
-                    playgroundMethod: 'POST',
-                    playgroundUrl: 'https://api.almaxcloud.com/api/v1/auth/verify',
-                    playgroundParams: '{}',
-                    playgroundResponse: null,
-                    playgroundLoading: false,
 
                     categories: [{
                             name: 'Getting Started',
@@ -935,18 +502,26 @@ curl https://api.almaxcloud.com/api/v1/auth/verify \
                                 badge: 'API'
                             }, {
                                 id: 'api-playground',
-                                title: 'Interactive API Playground',
-                                badge: 'Sandbox'
+                                title: 'Request examples',
+                                badge: 'Examples'
+                            }]
+                        },
+                        {
+                            name: 'Communication',
+                            items: [{
+                                id: 'xconnect',
+                                title: 'X-Connect calls and files',
+                                badge: 'API'
                             }]
                         },
                         {
                             name: 'Browser SDK',
                             items: [{
                                 id: 'database',
-                                title: 'X-Engine IndexedDB'
+                                title: 'Browser storage'
                             }, {
                                 id: 'window-context_menu',
-                                title: 'Context Menu'
+                                title: 'SDK helpers'
                             }, {
                                 id: 'webhooks',
                                 title: 'Core-X CLI'
@@ -956,7 +531,7 @@ curl https://api.almaxcloud.com/api/v1/auth/verify \
                             name: 'Operations',
                             items: [{
                                 id: 'errors',
-                                title: 'Sessions & Error Handling'
+                                title: 'Errors and request limits'
                             }]
                         }
                     ],
@@ -1019,9 +594,15 @@ curl https://api.almaxcloud.com/api/v1/auth/verify \
                                 },
                                 {
                                     id: 'api-playground',
-                                    category: 'Sandbox',
-                                    title: 'Interactive API Playground',
-                                    excerpt: 'Test Core-X OS endpoints in real-time with simulated responses.'
+                                    category: 'Examples',
+                                    title: 'Request examples',
+                                    excerpt: 'Use X-Engine request helpers with documented API endpoints.'
+                                },
+                                {
+                                    id: 'xconnect',
+                                    category: 'Communication',
+                                    title: 'X-Connect calls and files',
+                                    excerpt: 'Video/group-call signaling, direct-message history, and file attachments.'
                                 }
                             ];
                         }
@@ -1052,14 +633,20 @@ curl https://api.almaxcloud.com/api/v1/auth/verify \
                             },
                             {
                                 id: 'api-playground',
-                                category: 'Sandbox',
-                                title: 'Interactive API Playground',
-                                excerpt: 'Test Core-X OS endpoints in real-time with simulated responses.'
+                                category: 'Examples',
+                                title: 'Request examples',
+                                excerpt: 'Use X-Engine request helpers with documented API endpoints.'
+                            },
+                            {
+                                id: 'xconnect',
+                                category: 'Communication',
+                                title: 'X-Connect calls and files',
+                                excerpt: 'Video/group-call signaling, direct-message history, and file attachments.'
                             },
                             {
                                 id: 'database',
                                 category: 'Browser SDK',
-                                title: 'X-Engine IndexedDB',
+                                title: 'Browser storage',
                                 excerpt: 'IndexedDB boot and session keys used by the SDK.'
                             },
                             {
@@ -1132,35 +719,11 @@ curl https://api.almaxcloud.com/api/v1/auth/verify \
                     copySnippet() {
                         let code = "";
                         if (this.selectedLanguage === 'javascript') {
-                            code = "import XEngine, { Products, Sales, Staffs } from '@almaxcloud/core-x';\n\nconst xengine = XEngine();\nawait xengine.new_app('com.your.app.namespace', 'APPLICATION_PUBLIC_KEY');\nawait xengine.auth_check();\nconst products = Products();\nawait products.load_products();";
+                            code = "import XEngine, { Helpers } from '@almaxcloud/core-x';\n\nconst app = { ...XEngine(), ...Helpers() };\nawait app.new_app('com.example.inventory', 'APP_TOKEN_FROM_XDEV');\nawait app.auth_check();\nconst setup = await app.get('api/v1/os/setup');";
                         } else {
-                            code = "curl https://api.almaxcloud.com/api/v1/auth/verify -H 'Accept: application/json' -H 'Authorization: Bearer YOUR_TOKEN'";
+                            code = "curl -X POST http://127.0.0.1:8000/api/v1/auth/login -H 'Accept: application/json' -H 'Content-Type: application/json' -H 'XSource: com.example.inventory' -d '{\"email\":\"person@example.com\",\"password\":\"YOUR_PASSWORD\"}'";
                         }
                         this.copyText(code);
-                    },
-
-                    sendPlaygroundRequest() {
-                        this.playgroundLoading = true;
-                        this.playgroundResponse = null;
-                        setTimeout(() => {
-                            this.playgroundLoading = false;
-                            this.playgroundResponse = {
-                                status: "success",
-                                code: 200,
-                                note: "Sandbox preview — this is not a live API response",
-                                endpoint: this.playgroundUrl,
-                                payload: (() => {
-                                    try {
-                                        return JSON.parse(this.playgroundParams);
-                                    } catch (error) {
-                                        return {
-                                            error: "Invalid JSON"
-                                        };
-                                    }
-                                })()
-                            };
-                            this.showToast('Sandbox response generated (no live request sent)');
-                        }, 650);
                     },
 
                     submitFeedback(rating) {

@@ -1,9 +1,14 @@
 <?php
 
 use App\Http\Controllers\AccountsController;
-use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\OsAppController;
+use App\Http\Controllers\Api\V1\OsConnectController;
+use App\Http\Controllers\Api\V1\OsConnectPublicChannelController;
+use App\Http\Controllers\Api\V1\OsFileSystemController;
+use App\Http\Controllers\Api\V1\OsStoreController;
+use App\Http\Controllers\Api\V1\OsSystemAdminController;
+use App\Http\Controllers\Api\V1\SetupController;
 use App\Http\Controllers\ApplicationController;
 use App\Http\Controllers\BotNetController;
 use App\Http\Controllers\ContractController;
@@ -18,8 +23,11 @@ use App\Http\Controllers\ResolveController;
 use App\Http\Controllers\RoleBaseController;
 use App\Http\Controllers\SalesController;
 use App\Http\Middleware\EnsureTokenIsValid;
+use App\Http\Middleware\EnsureXAppInstalled;
+use App\Http\Middleware\EnsureXConnectLicense;
 use App\Models\User;
-use Livewire\Attributes\Reactive;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1/')->group(function () {
     Route::get('/license/activate/{tx}', [LicenseController::class, 'pay_license_activation_with_paystack'])->name('license.activate');
@@ -63,17 +71,140 @@ Route::prefix('v1/')->group(function () {
     });
 
     Route::post('products/store/{uuid}/all', [ProductController::class, 'get_my_products']);
-    // Protected routes requiring a valid Sanctum Bearer token
-    Route::middleware('auth:sanctum')->group(function () {
 
+    Route::prefix('os/connect/public')->middleware('throttle:30,1')->group(function () {
+        Route::post('channels', [OsConnectPublicChannelController::class, 'openChannel'])
+            ->middleware('throttle:10,1');
+        Route::post('messages', [OsConnectPublicChannelController::class, 'sendMessage']);
+    });
+
+    Route::middleware('auth:sanctum')->group(function () {
 
         Route::post('applications/{namespace}/activation', [ApplicationController::class, 'activation']);
         Route::post('applications/membership/new/{uuid}', [AccountsController::class, 'join_circle'])->withoutMiddleware(EnsureTokenIsValid::class);
 
+        Route::prefix('os/system')->group(function () {
+            Route::get('client-options', [OsSystemAdminController::class, 'clientOptions'])->middleware('throttle:60,1');
+            Route::get('clients', [OsSystemAdminController::class, 'clients'])->middleware('throttle:60,1');
+            Route::put('clients/{client}', [OsSystemAdminController::class, 'updateClient'])->whereNumber('client')->middleware('throttle:30,1');
+            Route::get('developers', [OsSystemAdminController::class, 'developers'])->middleware('throttle:60,1');
+            Route::put('developers/{developer}', [OsSystemAdminController::class, 'updateDeveloper'])->whereNumber('developer')->middleware('throttle:30,1');
+            Route::get('domains', [OsSystemAdminController::class, 'domains'])->middleware('throttle:60,1');
+            Route::post('domains', [OsSystemAdminController::class, 'storeDomain'])->middleware('throttle:20,1');
+            Route::put('domains/{domain}', [OsSystemAdminController::class, 'updateDomain'])->whereNumber('domain')->middleware('throttle:30,1');
+        });
+
+        Route::prefix('os/apps')->group(function () {
+            Route::get('bootstrap', [OsAppController::class, 'bootstrap']);
+            Route::delete('{appId}/installation', [OsAppController::class, 'uninstall'])
+                ->whereNumber('appId')
+                ->middleware('throttle:30,1');
+            Route::post('consent', [OsAppController::class, 'acceptConsent'])->middleware('throttle:20,1');
+        });
+
+        Route::prefix('os/developer')
+            ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.xdev')
+            ->group(function () {
+                Route::get('/', [OsAppController::class, 'developer']);
+                Route::post('/', [OsAppController::class, 'saveDeveloper'])->middleware('throttle:10,1');
+                Route::post('apps', [OsAppController::class, 'storeDeveloperApp'])->middleware('throttle:20,1');
+                Route::put('apps/{appId}', [OsAppController::class, 'updateDeveloperApp'])->whereNumber('appId');
+                Route::post('apps/{appId}/policies', [OsAppController::class, 'storeDeveloperAppPolicy'])
+                    ->whereNumber('appId')
+                    ->middleware('throttle:10,1');
+            });
+
+        Route::middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')->group(function () {
+            Route::get('os/setup', [SetupController::class, 'index']);
+            Route::post('os/setup/clients', [SetupController::class, 'storeClient']);
+            Route::post('os/setup/client/switch', [SetupController::class, 'switchClient']);
+            Route::post('os/setup/license/activate', [SetupController::class, 'activateWithKey'])->middleware('throttle:5,1');
+            Route::post('os/setup/license/purchase', [SetupController::class, 'purchaseLicense'])->middleware('throttle:3,1');
+        });
+
+        Route::prefix('os/connect')->middleware([
+            EnsureTokenIsValid::class,
+            EnsureXConnectLicense::class,
+            EnsureXAppInstalled::class.':com.almaxcloud.xconnect',
+            'throttle:xconnect-api',
+        ])->group(function () {
+            Route::get('bootstrap', [OsConnectController::class, 'bootstrap']);
+            Route::put('network', [OsConnectController::class, 'setNetworkMode'])->middleware('throttle:20,1');
+            Route::post('presence/heartbeat', [OsConnectController::class, 'heartbeat'])->middleware('throttle:12,1');
+            Route::post('presence/offline', [OsConnectController::class, 'offline'])->middleware('throttle:12,1');
+
+            Route::get('contacts', [OsConnectController::class, 'contacts']);
+            Route::post('contacts', [OsConnectController::class, 'addContact'])->middleware('throttle:30,1');
+            Route::delete('contacts/{contact}', [OsConnectController::class, 'removeContact']);
+            Route::get('explore', [OsConnectController::class, 'explore'])->middleware('throttle:30,1');
+
+            Route::post('resolve', [OsConnectController::class, 'resolve'])->middleware('throttle:30,1');
+            Route::get('messages', [OsConnectController::class, 'directConversations']);
+            Route::get('messages/{recipient}', [OsConnectController::class, 'directConversation']);
+            Route::post('messages', [OsConnectController::class, 'sendDirectMessage'])->middleware('throttle:30,1');
+            Route::get('conversations/{recipient}', [OsConnectController::class, 'workspaceConversation']);
+            Route::post('conversations/{recipient}', [OsConnectController::class, 'sendWorkspaceMessage'])->middleware('throttle:30,1');
+
+            Route::get('files', [OsConnectController::class, 'shareableFiles']);
+            Route::get('files/shared/{token}/download', [OsConnectController::class, 'downloadSharedFile']);
+            Route::get('files/{item}/download', [OsConnectController::class, 'downloadOwnedFile']);
+
+            Route::post('calls/invite', [OsConnectController::class, 'inviteCall'])->middleware('throttle:xconnect-call-start');
+            Route::post('calls/groups', [OsConnectController::class, 'createGroupCall'])->middleware('throttle:xconnect-call-start');
+            Route::post('calls/groups/{callId}/join', [OsConnectController::class, 'joinGroupCall'])->middleware('throttle:xconnect-call-start');
+            Route::post('calls/groups/{callId}/leave', [OsConnectController::class, 'leaveGroupCall'])->middleware('throttle:20,1');
+            Route::post('calls/groups/{callId}/heartbeat', [OsConnectController::class, 'heartbeatGroupCall'])->middleware('throttle:12,1');
+            Route::post('calls/groups/{callId}/signals', [OsConnectController::class, 'sendGroupCallSignal'])->middleware('throttle:xconnect-call-signals');
+            Route::post('calls/{callId}/signals', [OsConnectController::class, 'sendCallSignal'])->middleware('throttle:xconnect-call-signals');
+        });
+
+        Route::middleware(EnsureXAppInstalled::class.':com.almaxcloud.files')->group(function () {
+            Route::get('os/files', [OsFileSystemController::class, 'index']);
+            Route::get('os/folders', [OsFileSystemController::class, 'folders']);
+            Route::get('os/trash', [OsFileSystemController::class, 'trash']);
+            Route::post('os/files/folders', [OsFileSystemController::class, 'storeFolder']);
+            Route::post('os/files/text', [OsFileSystemController::class, 'storeText']);
+            Route::post('os/files', [OsFileSystemController::class, 'storeUpload']);
+            Route::get('os/files/{item}/content', [OsFileSystemController::class, 'content']);
+            Route::put('os/files/{item}/content', [OsFileSystemController::class, 'updateContent']);
+            Route::get('os/files/{item}/download', [OsFileSystemController::class, 'download']);
+            Route::put('os/files/{item}', [OsFileSystemController::class, 'update']);
+            Route::post('os/files/{item}/copy', [OsFileSystemController::class, 'copy']);
+            Route::delete('os/files/{item}', [OsFileSystemController::class, 'destroy']);
+            Route::post('os/trash/{item}/restore', [OsFileSystemController::class, 'restore']);
+            Route::delete('os/trash/{item}', [OsFileSystemController::class, 'purge']);
+        });
+
+        Route::prefix('os/store')->middleware(EnsureXAppInstalled::class.':com.almaxcloud.xstore')->group(function () {
+            Route::get('bootstrap', [OsStoreController::class, 'bootstrap']);
+            Route::get('analytics', [OsStoreController::class, 'analytics']);
+            Route::get('products', [OsStoreController::class, 'products']);
+            Route::get('marketplace', [OsStoreController::class, 'marketplace']);
+            Route::post('products', [OsStoreController::class, 'storeProduct'])->middleware('throttle:60,1');
+            Route::get('products/{product}', [OsStoreController::class, 'showProduct']);
+            Route::put('products/{product}', [OsStoreController::class, 'updateProduct'])->middleware('throttle:60,1');
+            Route::delete('products/{product}', [OsStoreController::class, 'destroyProduct'])->middleware('throttle:30,1');
+            Route::post('products/{product}/media', [OsStoreController::class, 'uploadProductMedia'])->middleware('throttle:12,1');
+            Route::delete('products/{product}/media/{media}', [OsStoreController::class, 'deleteProductMedia'])->middleware('throttle:30,1');
+            Route::post('categories', [OsStoreController::class, 'storeCategory'])->middleware('throttle:30,1');
+            Route::get('procurements', [OsStoreController::class, 'procurements']);
+            Route::post('procurements', [OsStoreController::class, 'storeProcurement'])->middleware('throttle:30,1');
+            Route::post('procurements/{stock}/receive', [OsStoreController::class, 'receiveProcurement'])->middleware('throttle:30,1');
+            Route::get('expenditures', [OsStoreController::class, 'expenditures']);
+            Route::post('expenditures', [OsStoreController::class, 'storeExpenditure'])->middleware('throttle:30,1');
+        });
+
         Route::post('auth/me', [AuthController::class, 'me']);
         Route::post('auth/user/profile', [AuthController::class, 'profile'])->withoutMiddleware(EnsureTokenIsValid::class);
-        Route::post('auth/user/guard/create', [AuthController::class, 'create_user_pin'])->withoutMiddleware(EnsureTokenIsValid::class);
-        Route::post('auth/user/guard/pin', [AuthController::class, 'verify_user_pin'])->withoutMiddleware(EnsureTokenIsValid::class);
+        Route::post('auth/user/guard/create', [AuthController::class, 'create_user_pin'])
+            ->middleware('throttle:5,1')
+            ->withoutMiddleware(EnsureTokenIsValid::class);
+        Route::post('auth/user/guard/pin', [AuthController::class, 'verify_user_pin'])
+            ->middleware('throttle:5,1')
+            ->withoutMiddleware(EnsureTokenIsValid::class);
+        Route::post('auth/user/guard/staff-pin', [AuthController::class, 'verify_staff_pin'])
+            ->middleware('throttle:10,12')
+            ->withoutMiddleware(EnsureTokenIsValid::class);
         Route::post('auth/user/guard/password', [AuthController::class, 'verify_user_password'])->withoutMiddleware(EnsureTokenIsValid::class);
         Route::post('auth/user/guard/otp', [AuthController::class, 'verify_user_otp'])->withoutMiddleware(EnsureTokenIsValid::class);
         Route::post('auth/user/guard/verify', [AuthController::class, 'request_user_otp'])->withoutMiddleware(EnsureTokenIsValid::class);
@@ -105,7 +236,6 @@ Route::prefix('v1/')->group(function () {
         Route::post('client/store/{uuid}/devices/all', [BotNetController::class, 'store_devices']);
         Route::post('client/store/devices/toggle/{device_id}/{payload_id}', [BotNetController::class, 'toggle_payload']);
 
-
         Route::get('auth/verify', [AuthController::class, 'verifyToken']); // Quick ping for X-POS connection checks
         Route::get('auth/devices', [AuthController::class, 'activeDevices']);
         Route::post('auth/logout', [AuthController::class, 'logout']);
@@ -118,7 +248,6 @@ Route::prefix('v1/')->group(function () {
         Route::get('resolve/{model}/{uuid}', [ResolveController::class, 'show']);
         Route::POST('new-sale', [SalesController::class, 'sale_new'])->name('sale_new');
         Route::get('sales/{token}', [SalesController::class, 'sales'])->name('account.sales');
-
 
         Route::post('realtor/client/upload/media', [RealtorController::class, 'upload_client_media'])->name('realtor.client.upload');
         Route::post('realtor/client/save', [RealtorController::class, 'save_client'])->name('realtor.client.save');

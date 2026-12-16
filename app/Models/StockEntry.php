@@ -19,6 +19,7 @@ class StockEntry extends Model
         'available_stock_before',
         'available_stock_after',
         'status',
+        'movement_type',
         'note',
         'confirmed_at',
         'expire_date',
@@ -32,10 +33,15 @@ class StockEntry extends Model
     ];
 
     protected $casts = [
-        'confirmed_at'      => 'datetime',
-        'expire_date'       => 'datetime',
-        'production_date'   => 'datetime',
-        'status'            => StockStatus::class,
+        'confirmed_at' => 'datetime',
+        'expire_date' => 'datetime',
+        'production_date' => 'datetime',
+        'status' => StockStatus::class,
+        'quantity' => 'integer',
+        'quantity_recieved' => 'integer',
+        'quantity_damage' => 'integer',
+        'available_stock_before' => 'integer',
+        'available_stock_after' => 'integer',
     ];
 
     public function stock()
