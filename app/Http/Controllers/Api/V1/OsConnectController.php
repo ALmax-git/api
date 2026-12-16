@@ -48,11 +48,27 @@ class OsConnectController extends Controller
     {
         /** @var User $user */
         $user = $request->user();
-        $realtime = config('broadcasting.connections.reverb', []);
+        $connectionName = (string) config('broadcasting.default', 'reverb');
+        if (! in_array($connectionName, ['reverb', 'pusher'], true)) {
+            abort(503, 'X-Connect requires a Reverb or Pusher broadcasting connection.');
+        }
+
+        $realtime = config("broadcasting.connections.{$connectionName}", []);
         $realtimeOptions = $realtime['options'] ?? [];
         $scheme = strtolower((string) ($realtimeOptions['scheme'] ?? 'https'));
-        $host = (string) ($realtimeOptions['host'] ?? '127.0.0.1');
+        $cluster = $connectionName === 'pusher'
+            ? (string) ($realtimeOptions['cluster'] ?? '')
+            : null;
+        $host = $connectionName === 'reverb'
+            ? (string) ($realtimeOptions['host'] ?? '127.0.0.1')
+            : null;
         $port = (int) ($realtimeOptions['port'] ?? 8080);
+
+        if (blank($realtime['key'] ?? null)
+            || ($connectionName === 'reverb' && blank($host))
+            || ($connectionName === 'pusher' && blank($cluster))) {
+            abort(503, 'X-Connect realtime broadcasting is not configured.');
+        }
 
         return response()->json([
             'data' => [
@@ -77,10 +93,12 @@ class OsConnectController extends Controller
                     'max_devices' => self::MaximumPresenceDevices,
                 ],
                 'realtime' => [
+                    'broadcaster' => $connectionName,
                     'key' => $realtime['key'] ?? null,
                     'host' => $host,
                     'port' => $port,
                     'scheme' => $scheme,
+                    'cluster' => $cluster,
                     'auth_endpoint' => '/api/broadcasting/auth',
                 ],
                 'ice_servers' => $this->iceServers($user),
@@ -230,12 +248,12 @@ class OsConnectController extends Controller
             ->orderBy('id')
             ->limit(self::MaximumContacts)
             ->get();
-        $contactUsers = $contacts->pluck('contactUser')->filter(static fn($contactUser): bool => $contactUser instanceof User);
+        $contactUsers = $contacts->pluck('contactUser')->filter(static fn ($contactUser): bool => $contactUser instanceof User);
         $reachability = $this->reachabilityContext($contactUsers);
 
         return response()->json([
             'data' => $contacts
-                ->filter(static fn(XConnectContact $contact): bool => $contact->contactUser instanceof User)
+                ->filter(static fn (XConnectContact $contact): bool => $contact->contactUser instanceof User)
                 ->map(function (XConnectContact $contact) use ($user, $reachability): array {
                     /** @var User $contactUser */
                     $contactUser = $contact->contactUser;
@@ -272,8 +290,8 @@ class OsConnectController extends Controller
 
         if ($search !== '') {
             $query->where(function (Builder $query) use ($search): void {
-                $query->where('name', 'like', '%' . $search . '%')
-                    ->orWhere('username', 'like', '%' . $search . '%');
+                $query->where('name', 'like', '%'.$search.'%')
+                    ->orWhere('username', 'like', '%'.$search.'%');
             });
         }
 
@@ -288,13 +306,13 @@ class OsConnectController extends Controller
             ->where('expires_at', '>', now())
             ->distinct()
             ->pluck('user_id')
-            ->map(static fn($id): int => (int) $id)
+            ->map(static fn ($id): int => (int) $id)
             ->all();
         $contactIds = XConnectContact::query()
             ->where('user_id', $user->id)
             ->whereIn('contact_user_id', $publicUsers->pluck('id'))
             ->pluck('id', 'contact_user_id')
-            ->map(static fn($id): int => (int) $id)
+            ->map(static fn ($id): int => (int) $id)
             ->all();
 
         return response()->json([
@@ -421,7 +439,7 @@ class OsConnectController extends Controller
         }
 
         $databaseFileIds = collect($fileIds)
-            ->map(fn(string $fileId) => $this->decodeFileSystemItemId($fileId))
+            ->map(fn (string $fileId) => $this->decodeFileSystemItemId($fileId))
             ->unique()
             ->values();
         $files = FileSystemItem::query()
@@ -436,7 +454,7 @@ class OsConnectController extends Controller
 
         if (
             $files->count() !== $databaseFileIds->count()
-            || $files->contains(fn(FileSystemItem $file): bool => ! $this->isDownloadableFile($file))
+            || $files->contains(fn (FileSystemItem $file): bool => ! $this->isDownloadableFile($file))
         ) {
             throw ValidationException::withMessages([
                 'file_ids' => ['One or more selected files are unavailable.'],
@@ -477,7 +495,7 @@ class OsConnectController extends Controller
         $message->load([
             'sender:id,name,phone_number,phone_verified_at',
             'receiver:id,name,phone_number,phone_verified_at',
-            'attachments.file.shares' => fn($query) => $query->where('user_id', $recipient->id),
+            'attachments.file.shares' => fn ($query) => $query->where('user_id', $recipient->id),
         ]);
         $senderMessage = $this->serializeDirectMessage($message, (int) $user->id);
         $recipientMessage = $this->serializeDirectMessage($message, (int) $recipient->id);
@@ -536,7 +554,7 @@ class OsConnectController extends Controller
             ->with([
                 'sender:id,name,phone_number,phone_verified_at',
                 'receiver:id,name,phone_number,phone_verified_at',
-                'attachments.file.shares' => fn($query) => $query->where('user_id', $user->id),
+                'attachments.file.shares' => fn ($query) => $query->where('user_id', $user->id),
             ])
             ->orderByDesc('id')
             ->get();
@@ -598,14 +616,14 @@ class OsConnectController extends Controller
             ->with([
                 'sender:id,name,phone_number,phone_verified_at',
                 'receiver:id,name,phone_number,phone_verified_at',
-                'attachments.file.shares' => fn($query) => $query->where('user_id', $user->id),
+                'attachments.file.shares' => fn ($query) => $query->where('user_id', $user->id),
             ])
             ->orderByDesc('id')
             ->paginate((int) ($validated['per_page'] ?? 50));
         $messages = $paginator->getCollection()
             ->reverse()
             ->values()
-            ->map(fn(Message $message): array => $this->serializeDirectMessage($message, (int) $user->id));
+            ->map(fn (Message $message): array => $this->serializeDirectMessage($message, (int) $user->id));
 
         return response()->json([
             'data' => [
@@ -641,7 +659,7 @@ class OsConnectController extends Controller
             ->get()
             ->reverse()
             ->values()
-            ->map(fn(Message $message): array => $this->serializeWorkspaceMessage($message));
+            ->map(fn (Message $message): array => $this->serializeWorkspaceMessage($message));
 
         return response()->json([
             'data' => [
@@ -702,17 +720,17 @@ class OsConnectController extends Controller
             ->orderByDesc('updated_at');
 
         if (filled($validated['q'] ?? null)) {
-            $query->where('name', 'like', '%' . str_replace(['%', '_'], ['\\%', '\\_'], $validated['q']) . '%');
+            $query->where('name', 'like', '%'.str_replace(['%', '_'], ['\\%', '\\_'], $validated['q']).'%');
         }
 
         $files = $query->paginate((int) ($validated['per_page'] ?? 50));
         $availableFiles = $files->getCollection()
-            ->filter(fn(FileSystemItem $file): bool => $this->isDownloadableFile($file))
+            ->filter(fn (FileSystemItem $file): bool => $this->isDownloadableFile($file))
             ->values();
 
         return response()->json([
             'data' => [
-                'files' => $availableFiles->map(fn(FileSystemItem $file): array => [
+                'files' => $availableFiles->map(fn (FileSystemItem $file): array => [
                     'id' => make_uuid((int) $file->id, 'file_system_item'),
                     'name' => (string) $file->name,
                     'mime_type' => (string) ($file->mime_type ?: 'application/octet-stream'),
@@ -750,7 +768,7 @@ class OsConnectController extends Controller
             ->where('share_token', $token)
             ->where('user_id', $user->id)
             ->whereIn('permission', ['read', 'write', 'admin'])
-            ->where(fn($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->with('item')
             ->firstOrFail();
         $file = $share->item;
@@ -803,14 +821,14 @@ class OsConnectController extends Controller
             $activeGroupParticipantIds = XConnectGroupCallParticipant::query()
                 ->whereIn('user_id', [$caller->id, $recipient->id])
                 ->whereIn('status', ['invited', 'joined'])
-                ->whereHas('groupCall', fn(Builder $query) => $query
+                ->whereHas('groupCall', fn (Builder $query) => $query
                     ->whereIn('status', ['ringing', 'active'])
                     ->where('expires_at', '>', now()))
                 ->pluck('user_id')
-                ->map(fn($id): int => (int) $id)
+                ->map(fn ($id): int => (int) $id)
                 ->all();
             $busyUserIds = array_unique([
-                ...$activeDirectCalls->flatMap(fn(XConnectCallSession $activeCall): array => [
+                ...$activeDirectCalls->flatMap(fn (XConnectCallSession $activeCall): array => [
                     (int) $activeCall->caller_id,
                     (int) $activeCall->recipient_id,
                 ])->all(),
@@ -990,7 +1008,7 @@ class OsConnectController extends Controller
         );
 
         $recipients = collect($validated['recipient_ids'])
-            ->map(fn(string $identifier): User => $this->resolveReachableUser($identifier, $user))
+            ->map(fn (string $identifier): User => $this->resolveReachableUser($identifier, $user))
             ->unique('id')
             ->values();
         if ($recipients->count() !== count($validated['recipient_ids'])) {
@@ -999,7 +1017,7 @@ class OsConnectController extends Controller
 
         $participantIds = collect([$user->id])
             ->merge($recipients->pluck('id'))
-            ->map(fn($id): int => (int) $id)
+            ->map(fn ($id): int => (int) $id)
             ->all();
         $context = DB::transaction(function () use ($user, $participantIds, $validated): array {
             $lockedUsers = User::query()
@@ -1030,12 +1048,12 @@ class OsConnectController extends Controller
             $hasDirectCall = XConnectCallSession::query()
                 ->whereIn('status', ['ringing', 'active'])
                 ->where('expires_at', '>', now())
-                ->where(fn(Builder $query) => $query->whereIn('caller_id', $participantIds)->orWhereIn('recipient_id', $participantIds))
+                ->where(fn (Builder $query) => $query->whereIn('caller_id', $participantIds)->orWhereIn('recipient_id', $participantIds))
                 ->exists();
             $hasGroupCall = XConnectGroupCallParticipant::query()
                 ->whereIn('user_id', $participantIds)
                 ->whereIn('status', ['invited', 'joined'])
-                ->whereHas('groupCall', fn(Builder $query) => $query->whereIn('status', ['ringing', 'active'])->where('expires_at', '>', now()))
+                ->whereHas('groupCall', fn (Builder $query) => $query->whereIn('status', ['ringing', 'active'])->where('expires_at', '>', now()))
                 ->exists();
             abort_if($hasDirectCall || $hasGroupCall, 409, 'One of the selected people is already in a call.');
 
@@ -1106,7 +1124,7 @@ class OsConnectController extends Controller
             'data' => [
                 'call_id' => $context['call']->call_id,
                 'mode' => $context['call']->mode,
-                'participants' => $context['participants']->map(fn(User $participant): array => $this->serializePerson($participant))->values(),
+                'participants' => $context['participants']->map(fn (User $participant): array => $this->serializePerson($participant))->values(),
                 'expires_at' => $context['call']->expires_at?->toIso8601String(),
             ],
         ], 201);
@@ -1128,7 +1146,7 @@ class OsConnectController extends Controller
             ->where('status', 'joined')
             ->with('user')
             ->get()
-            ->filter(fn(XConnectGroupCallParticipant $entry): bool => $entry->user instanceof User);
+            ->filter(fn (XConnectGroupCallParticipant $entry): bool => $entry->user instanceof User);
         foreach ($joined as $entry) {
             $peer = $entry->user;
             if (! $this->isOnline($peer) || ! $this->canReceiveFrom($peer, $user) || ! $this->canReceiveFrom($user, $peer)) {
@@ -1147,7 +1165,7 @@ class OsConnectController extends Controller
             ])->save();
         });
 
-        $people = $joined->map(fn(XConnectGroupCallParticipant $entry): User => $entry->user)->values();
+        $people = $joined->map(fn (XConnectGroupCallParticipant $entry): User => $entry->user)->values();
         foreach ($people as $peer) {
             $this->broadcastCallSignal($peer, [
                 'call_id' => $call->call_id,
@@ -1160,7 +1178,7 @@ class OsConnectController extends Controller
             'data' => [
                 'call_id' => $call->call_id,
                 'mode' => $call->mode,
-                'participants' => $people->map(fn(User $person): array => $this->serializePerson($person))->values(),
+                'participants' => $people->map(fn (User $person): array => $this->serializePerson($person))->values(),
             ],
         ]);
     }
@@ -1195,7 +1213,7 @@ class OsConnectController extends Controller
             ->whereIn('status', ['joined', 'invited'])
             ->with('user')
             ->get()
-            ->filter(fn(XConnectGroupCallParticipant $entry): bool => $entry->user instanceof User);
+            ->filter(fn (XConnectGroupCallParticipant $entry): bool => $entry->user instanceof User);
         $callEnded = $call->fresh()->status === 'ended';
         foreach ($remainingParticipants as $entry) {
             $type = $callEnded ? 'group-ended' : ($wasJoined ? 'group-leave' : 'group-invite-cancelled');
@@ -1266,7 +1284,7 @@ class OsConnectController extends Controller
 
         $this->broadcastCallSignal($target, [
             'call_id' => $call->call_id,
-            'type' => 'group-' . $type,
+            'type' => 'group-'.$type,
             'payload' => $payload,
             'from' => $this->serializePerson($user),
         ]);
@@ -1360,7 +1378,7 @@ class OsConnectController extends Controller
         $matches = User::query()
             ->whereNotNull('phone_verified_at')
             ->whereNotNull('phone_number')
-            ->whereRaw($phoneColumn . ' = ?', [$digits])
+            ->whereRaw($phoneColumn.' = ?', [$digits])
             ->limit(2)
             ->get();
 
@@ -1407,24 +1425,24 @@ class OsConnectController extends Controller
      */
     private function reachabilityContext(Collection $users): array
     {
-        $userIds = $users->pluck('id')->map(static fn($id): int => (int) $id)->unique()->values();
-        $clientIds = $users->pluck('client_id')->filter()->map(static fn($id): int => (int) $id)->unique()->values();
+        $userIds = $users->pluck('id')->map(static fn ($id): int => (int) $id)->unique()->values();
+        $clientIds = $users->pluck('client_id')->filter()->map(static fn ($id): int => (int) $id)->unique()->values();
         $onlineUserIds = XConnectPresenceSession::query()
             ->whereIn('user_id', $userIds)
             ->where('expires_at', '>', now())
             ->distinct()
             ->pluck('user_id')
-            ->map(static fn($id): int => (int) $id)
+            ->map(static fn ($id): int => (int) $id)
             ->all();
         $licensedClientIds = License::query()
             ->whereIn('client_id', $clientIds)
             ->where('software_id', 1)
             ->where('status', 'active')
             ->whereNotNull('activated_at')
-            ->where(fn(Builder $query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->where(fn (Builder $query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->distinct()
             ->pluck('client_id')
-            ->map(static fn($id): int => (int) $id)
+            ->map(static fn ($id): int => (int) $id)
             ->all();
         $clientAccessByUser = [];
 
@@ -1465,7 +1483,7 @@ class OsConnectController extends Controller
             ->where('software_id', 1)
             ->where('status', 'active')
             ->whereNotNull('activated_at')
-            ->where(fn(Builder $query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->where(fn (Builder $query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->exists();
     }
 
@@ -1579,7 +1597,7 @@ class OsConnectController extends Controller
                 $share = $isOwner
                     ? null
                     : $file->shares->first(
-                        fn(FileShare $candidate): bool => (int) $candidate->user_id === $viewerId
+                        fn (FileShare $candidate): bool => (int) $candidate->user_id === $viewerId
                             && ! $candidate->isExpired()
                     );
                 if (! $isOwner && ! $share instanceof FileShare) {
@@ -1593,8 +1611,8 @@ class OsConnectController extends Controller
                     'size' => (int) $file->size,
                     'size_label' => $this->formatFileSize((int) $file->size),
                     'download_url' => $isOwner
-                        ? 'api/v1/os/connect/files/' . make_uuid((int) $file->id, 'file_system_item') . '/download'
-                        : 'api/v1/os/connect/files/shared/' . $share->share_token . '/download',
+                        ? 'api/v1/os/connect/files/'.make_uuid((int) $file->id, 'file_system_item').'/download'
+                        : 'api/v1/os/connect/files/shared/'.$share->share_token.'/download',
                 ];
             })
             ->filter()
@@ -1641,7 +1659,7 @@ class OsConnectController extends Controller
         if (preg_match('/\Ahttps?:\/\//i', $path) === 1) {
             $diskUrl = rtrim((string) config("filesystems.disks.{$item->disk}.url"), '/');
             abort_unless(
-                $item->disk === 'public' && $diskUrl !== '' && Str::startsWith($path, $diskUrl . '/'),
+                $item->disk === 'public' && $diskUrl !== '' && Str::startsWith($path, $diskUrl.'/'),
                 404,
             );
             $path = rawurldecode(substr($path, strlen($diskUrl) + 1));
@@ -1650,7 +1668,7 @@ class OsConnectController extends Controller
         if (Str::startsWith($path, ['/', '\\']) || preg_match('/\A[A-Za-z]:[\\\\\/]/', $path) === 1) {
             $absolutePath = realpath($path);
             abort_unless($diskRoot !== false && $absolutePath !== false, 404);
-            $rootPrefix = rtrim($diskRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+            $rootPrefix = rtrim($diskRoot, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR;
             abort_unless(str_starts_with($absolutePath, $rootPrefix), 404);
             $path = substr($absolutePath, strlen($rootPrefix));
         }
@@ -1658,7 +1676,7 @@ class OsConnectController extends Controller
         $segments = explode('/', str_replace('\\', '/', $path));
         abort_if(in_array('..', $segments, true) || in_array('.', $segments, true), 404);
         $absolutePath = realpath($disk->path($path));
-        $rootPrefix = rtrim($diskRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        $rootPrefix = rtrim($diskRoot, DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR;
         abort_unless($absolutePath !== false && str_starts_with($absolutePath, $rootPrefix), 404);
 
         return substr($absolutePath, strlen($rootPrefix));
@@ -1678,19 +1696,19 @@ class OsConnectController extends Controller
     private function formatFileSize(int $size): string
     {
         if ($size < 1024) {
-            return $size . ' B';
+            return $size.' B';
         }
 
         $units = ['KB', 'MB', 'GB', 'TB'];
         $value = $size / 1024;
         foreach ($units as $unit) {
             if ($value < 1024 || $unit === 'TB') {
-                return number_format($value, $value >= 10 ? 0 : 1) . ' ' . $unit;
+                return number_format($value, $value >= 10 ? 0 : 1).' '.$unit;
             }
             $value /= 1024;
         }
 
-        return $size . ' B';
+        return $size.' B';
     }
 
     private function iceServers(User $user): array
@@ -1704,7 +1722,7 @@ class OsConnectController extends Controller
         $turnUrls = config('services.xconnect.turn_urls', []);
         $sharedSecret = (string) config('services.xconnect.turn_shared_secret', '');
         if (is_array($turnUrls) && $turnUrls !== [] && $sharedSecret !== '') {
-            $username = now()->addMinutes(10)->timestamp . ':' . $user->id;
+            $username = now()->addMinutes(10)->timestamp.':'.$user->id;
             $credential = base64_encode(hash_hmac('sha1', $username, $sharedSecret, true));
             $servers[] = [
                 'urls' => $turnUrls,
@@ -1804,12 +1822,12 @@ class OsConnectController extends Controller
                             return $matches[0];
                         }
 
-                        return $matches[1] . str_replace('-', '', $matches[3]) . $matches[5];
+                        return $matches[1].str_replace('-', '', $matches[3]).$matches[5];
                     },
                     $line,
                 ) ?? $line;
             }, $lines);
-            $description['sdp'] = implode("\r\n", $lines) . "\r\n";
+            $description['sdp'] = implode("\r\n", $lines)."\r\n";
         }
 
         $payload['sdp'] = $description;
@@ -1909,7 +1927,7 @@ class OsConnectController extends Controller
             'call_id' => $callId,
             'sender_id' => $sender->id,
             'payload_keys' => array_keys($payload),
-            'payload_value_types' => array_map(static fn(mixed $value): string => get_debug_type($value), $payload),
+            'payload_value_types' => array_map(static fn (mixed $value): string => get_debug_type($value), $payload),
         ]);
     }
 
