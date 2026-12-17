@@ -8,6 +8,9 @@ use App\Http\Controllers\Api\V1\OsConnectPublicChannelController;
 use App\Http\Controllers\Api\V1\OsFileSystemController;
 use App\Http\Controllers\Api\V1\OsStoreController;
 use App\Http\Controllers\Api\V1\OsSystemAdminController;
+use App\Http\Controllers\Api\V1\OsWalletAirdropController;
+use App\Http\Controllers\Api\V1\OsWalletController;
+use App\Http\Controllers\Api\V1\OsWalletFundingController;
 use App\Http\Controllers\Api\V1\SetupController;
 use App\Http\Controllers\ApplicationController;
 use App\Http\Controllers\BotNetController;
@@ -40,7 +43,13 @@ Route::prefix('v1/')->group(function () {
     Route::post('/contract/promise', [ContractController::class, 'promise']);
 
     Route::get('/payments/callback/paystack/{tx_ref}/{action?}', [PaystackController::class, 'paystack_fund_callback'])->name('paystack.paystack_fund_callback');
-    Route::post('/payments/paystack/init', [PaystackController::class, 'paystack_fund_wallet'])->name('paystack.paystack_fund_wallet');
+    Route::post('/payments/paystack/init', [PaystackController::class, 'paystack_fund_wallet'])
+        ->middleware('auth:sanctum')
+        ->name('paystack.paystack_fund_wallet');
+
+    Route::get('os/wallet/funding/{reference}/paystack/callback', [OsWalletFundingController::class, 'callback'])
+        ->middleware('throttle:30,1')
+        ->name('os.wallet.funding.paystack.callback');
 
     Route::prefix('botnet')->group(function () {
         Route::get('/payload/{device_key}', [BotNetController::class, 'payload']);
@@ -103,7 +112,7 @@ Route::prefix('v1/')->group(function () {
         });
 
         Route::prefix('os/developer')
-            ->middleware(EnsureXAppInstalled::class . ':com.almaxcloud.xdev')
+            ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.xdev')
             ->group(function () {
                 Route::get('/', [OsAppController::class, 'developer']);
                 Route::post('/', [OsAppController::class, 'saveDeveloper'])->middleware('throttle:10,1');
@@ -114,7 +123,19 @@ Route::prefix('v1/')->group(function () {
                     ->middleware('throttle:10,1');
             });
 
-        Route::middleware(EnsureXAppInstalled::class . ':com.almaxcloud.corex')->group(function () {
+        Route::prefix('os/wallet')
+            ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.wallet')
+            ->group(function (): void {
+                Route::get('/', [OsWalletController::class, 'index'])->middleware('throttle:60,1');
+                Route::get('transactions', [OsWalletController::class, 'transactions'])->middleware('throttle:60,1');
+                Route::post('funding', [OsWalletFundingController::class, 'initialize'])->middleware('throttle:10,1');
+                Route::get('funding/{reference}', [OsWalletFundingController::class, 'show'])->middleware('throttle:60,1');
+                Route::post('transfers', [OsWalletController::class, 'transfer'])->middleware('throttle:10,1');
+                Route::get('airdrop', [OsWalletAirdropController::class, 'index'])->middleware('throttle:60,1');
+                Route::post('airdrop/claim', [OsWalletAirdropController::class, 'claim'])->middleware('throttle:5,1');
+            });
+
+        Route::middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')->group(function () {
             Route::get('os/setup', [SetupController::class, 'index']);
             Route::post('os/setup/clients', [SetupController::class, 'storeClient']);
             Route::post('os/setup/client/switch', [SetupController::class, 'switchClient']);
@@ -125,7 +146,7 @@ Route::prefix('v1/')->group(function () {
         Route::prefix('os/connect')->middleware([
             // EnsureTokenIsValid::class,
             EnsureXConnectLicense::class,
-            EnsureXAppInstalled::class . ':com.almaxcloud.xconnect',
+            EnsureXAppInstalled::class.':com.almaxcloud.xconnect',
             'throttle:xconnect-api',
         ])->group(function () {
             Route::get('bootstrap', [OsConnectController::class, 'bootstrap']);
@@ -158,7 +179,7 @@ Route::prefix('v1/')->group(function () {
             Route::post('calls/{callId}/signals', [OsConnectController::class, 'sendCallSignal'])->middleware('throttle:xconnect-call-signals');
         });
 
-        Route::middleware(EnsureXAppInstalled::class . ':com.almaxcloud.files')->group(function () {
+        Route::middleware(EnsureXAppInstalled::class.':com.almaxcloud.files')->group(function () {
             Route::get('os/files', [OsFileSystemController::class, 'index']);
             Route::get('os/folders', [OsFileSystemController::class, 'folders']);
             Route::get('os/trash', [OsFileSystemController::class, 'trash']);
@@ -175,7 +196,7 @@ Route::prefix('v1/')->group(function () {
             Route::delete('os/trash/{item}', [OsFileSystemController::class, 'purge']);
         });
 
-        Route::prefix('os/store')->middleware(EnsureXAppInstalled::class . ':com.almaxcloud.xstore')->group(function () {
+        Route::prefix('os/store')->middleware(EnsureXAppInstalled::class.':com.almaxcloud.xstore')->group(function () {
             Route::get('bootstrap', [OsStoreController::class, 'bootstrap']);
             Route::get('analytics', [OsStoreController::class, 'analytics']);
             Route::get('products', [OsStoreController::class, 'products']);
@@ -196,6 +217,9 @@ Route::prefix('v1/')->group(function () {
 
         Route::post('auth/me', [AuthController::class, 'me']);
         Route::post('auth/user/profile', [AuthController::class, 'profile'])->withoutMiddleware(EnsureTokenIsValid::class);
+        Route::post('auth/user/profile/update', [AuthController::class, 'updateProfile'])
+            ->middleware('throttle:10,1')
+            ->withoutMiddleware(EnsureTokenIsValid::class);
         Route::post('auth/user/guard/create', [AuthController::class, 'create_user_pin'])
             ->middleware('throttle:5,1')
             ->withoutMiddleware(EnsureTokenIsValid::class);

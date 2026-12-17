@@ -6,11 +6,14 @@ use App\Enums\TransactionStatus;
 use App\Enums\TransactionType;
 use App\Enums\WalletAssetStatus;
 use App\Models\Asset;
+use App\Models\Client;
 use App\Models\Transaction;
 use App\Models\TransactionHistory;
+use App\Models\UserClient;
 use App\Models\Wallet;
 use App\Models\WalletAsset;
 use Exception;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -19,31 +22,55 @@ use Illuminate\Support\Facades\Log;
 
 class PaystackController extends Controller
 {
-    public function paystack_fund_wallet(Request $request, $action = ''): Mixed
+    public function paystack_fund_wallet(Request $request, $action = ''): mixed
     {
-        $request->validate(
-            [
-                'amount'                        => 'required|numeric|min:1',
-                'wallet_address'                     => 'required|string',
-            ]
-        );
+        $validated = $request->validate([
+            'amount' => ['required', 'numeric', 'min:1'],
+            'wallet_address' => ['required', 'string', 'max:255'],
+        ]);
+        $user = $request->user();
+        abort_unless($user, 401);
 
-        $secretKey = config('services.paystack.secret_key');
-        $wallet = Wallet::where('address', $request->wallet_address)->first(); // or by wallet_id
+        $wallet = Wallet::query()
+            ->where('address', $validated['wallet_address'])
+            ->first();
+
         if (! $wallet) {
-            return $request->expectsJson() || $request->is('api/*')
-                ? response()->json(['success' => false, 'message' => 'Wallet not found.'], 404)
-                : redirect()->back()->with('error', 'Invalid context parameter definitions.');
-        }
-        $amount = $request->amount;
-        if (!$wallet) {
-            return redirect()->back()->with('error', 'Invalid context parameter definitions.');
+            return response()->json([
+                'success' => false,
+                'message' => 'Wallet not found.',
+            ], 404);
         }
 
-        $tx_ref  = generate_tx_ref();
-        $callbackUrl = "https://api.almaxcloud.com/api/v1/payments/callback/paystack/{$tx_ref}/" . $action;
+        $isPersonalWallet = (int) $wallet->user_id === (int) $user->id;
+        $hasClientAccess = $wallet->client_id !== null
+            && (int) $wallet->client_id === (int) $user->client_id
+            && Client::query()
+                ->whereKey($wallet->client_id)
+                ->whereNull('deleted_at')
+                ->where(function (Builder $query) use ($user): void {
+                    $query->where('user_id', $user->id)
+                        ->orWhereIn('clients.id', UserClient::query()
+                            ->select('client_id')
+                            ->where('user_id', $user->id)
+                            ->whereNull('deleted_at'));
+                })
+                ->exists();
 
-        $amountInKobo = (int) round(((float) $amount) * 100);
+        abort_unless($isPersonalWallet || $hasClientAccess, 403, 'You cannot fund this wallet.');
+
+        $amountInKobo = (int) round(((float) $validated['amount']) * 100);
+        $amount = $amountInKobo / 100;
+        $tx_ref = generate_tx_ref();
+        $callbackRouteParameters = ['tx_ref' => $tx_ref];
+
+        if (filled($action)) {
+            $callbackRouteParameters['action'] = $action;
+        }
+
+        $callbackUrl = route('paystack.paystack_fund_callback', $callbackRouteParameters);
+        $secretKey = config('services.paystack.secret_key');
+
         try {
             $response = Http::withToken($secretKey)
                 ->acceptJson()
@@ -57,18 +84,7 @@ class PaystackController extends Controller
                         'callback_url' => $callbackUrl,
                     ],
                 ]);
-
-            DB::transaction(function () use ($wallet, $request, $tx_ref) {
-                $wallet->history()->create([
-                    'amount'      => $request->amount,
-                    'tx_ref'      => $tx_ref,
-                    'status'      => TransactionStatus::PENDING->value,
-                    'type'        => TransactionType::DEPOSIT->value,
-                    'description' => "Funding wallet",
-                ]);
-            });
         } catch (ConnectionException $e) {
-
             return response()->json([
                 'success' => false,
                 'message' => 'Unable to reach Paystack checkout service.',
@@ -76,15 +92,29 @@ class PaystackController extends Controller
         }
 
         $body = $response->json();
+        $initializedReference = (string) ($body['data']['reference'] ?? '');
+        $checkoutUrl = (string) ($body['data']['authorization_url'] ?? '');
 
-        if (! $response->successful() || empty($body['status']) || empty($body['data']['authorization_url'])) {
+        if (! $response->successful()
+            || empty($body['status'])
+            || blank($checkoutUrl)
+            || ! hash_equals($tx_ref, $initializedReference)) {
             return response()->json([
                 'success' => false,
                 'message' => $body['message'] ?? 'Failed to initialize Paystack checkout.',
             ], 422);
         }
 
-        $checkoutUrl = $body['data']['authorization_url'];
+        DB::transaction(function () use ($wallet, $amount, $tx_ref): void {
+            $wallet->history()->create([
+                'amount' => $amount,
+                'tx_ref' => $tx_ref,
+                'status' => TransactionStatus::PENDING->value,
+                'type' => TransactionType::DEPOSIT->value,
+                'description' => 'Funding wallet',
+            ]);
+        });
+
         if ($request->has('no_redirect')) {
             return response()->json([
                 'success' => true,
@@ -100,16 +130,57 @@ class PaystackController extends Controller
 
     public function paystack_fund_callback(Request $request, ?string $tx_ref = null, string $action = '')
     {
-        $reference = $request->query('reference')
-            ?? $request->query('trxref')
-            ?? $tx_ref;
+        $validated = $request->validate([
+            'reference' => ['nullable', 'string', 'max:255'],
+            'trxref' => ['nullable', 'string', 'max:255'],
+        ]);
+        $reference = (string) ($validated['reference'] ?? $validated['trxref'] ?? $tx_ref ?? '');
 
-        $transaction_history = TransactionHistory::where('tx_ref', $tx_ref)->first();
-        if (! $reference) {
+        if (blank($tx_ref)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Missing checkout reference.',
+            ], 400);
+        }
+
+        $transactionHistory = TransactionHistory::query()
+            ->where('tx_ref', $tx_ref)
+            ->first();
+
+        if (! $transactionHistory) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Wallet funding checkout was not found.',
+            ], 404);
+        }
+
+        if (blank($reference)) {
             return response()->json([
                 'success' => false,
                 'message' => 'Missing payment reference.',
             ], 400);
+        }
+
+        if (! hash_equals((string) $transactionHistory->tx_ref, $reference)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Payment reference does not match this checkout.',
+            ], 422);
+        }
+
+        if ($transactionHistory->status === TransactionStatus::SUCCESS) {
+            return response()->json([
+                'success' => true,
+                'tx_ref' => $transactionHistory->tx_ref,
+                'message' => 'Payment was already processed.',
+            ]);
+        }
+
+        if ($transactionHistory->status !== TransactionStatus::PENDING) {
+            return response()->json([
+                'success' => false,
+                'message' => 'This wallet funding checkout is no longer pending.',
+            ], 409);
         }
 
         $secretKey = config('services.paystack.secret_key');
@@ -121,6 +192,7 @@ class PaystackController extends Controller
                 ->get("https://api.paystack.co/transaction/verify/{$reference}");
         } catch (ConnectionException $e) {
             Log::warning('payment verification failed', [$e]);
+
             return response()->json([
                 'success' => false,
                 'message' => 'Unable to verify payment with Paystack right now.',
@@ -136,41 +208,82 @@ class PaystackController extends Controller
             ], 422);
         }
 
-        $data = $body['data'] ?? [];
-        $paystackStatus = $data['status'] ?? 'failed';
-        $paidAmount = isset($data['amount']) ? ((float) $data['amount']) / 100 : 0.0;
+        $data = is_array($body['data'] ?? null) ? $body['data'] : [];
+        $verifiedReference = (string) ($data['reference'] ?? '');
+        $paidAmountInKobo = filter_var($data['amount'] ?? null, FILTER_VALIDATE_INT);
+        $expectedAmountInKobo = (int) round(((float) $transactionHistory->amount) * 100);
+        $expectedCurrency = strtoupper((string) ($transactionHistory->currency ?: 'NGN'));
+        $paidCurrency = strtoupper((string) ($data['currency'] ?? ''));
 
-        if ($paystackStatus != 'failed' && $paidAmount > 0.0) {
-            $this->processSuccessfulPayment($transaction_history, $paidAmount);
-        } else {
+        if (($data['status'] ?? null) !== 'success'
+            || ! is_int($paidAmountInKobo)
+            || $paidAmountInKobo !== $expectedAmountInKobo
+            || ! hash_equals((string) $transactionHistory->tx_ref, $verifiedReference)
+            || $paidCurrency !== $expectedCurrency) {
             return response()->json([
                 'success' => false,
-                'message' => $body['message'] ?? 'Payment verification failed.',
+                'message' => 'The verified payment does not match this wallet funding checkout.',
             ], 422);
         }
+
+        return $this->processSuccessfulPayment($transactionHistory, $paidAmountInKobo / 100);
     }
+
     protected function processSuccessfulPayment(TransactionHistory $history, float|int $amount_settled)
     {
-        $walletId = $history->wallet_id;
-
-        if (in_array($history->status, ['completed', 'successful', TransactionStatus::SUCCESS->value])) {
-            return redirect()->away('https://almaxcloud.com')->with('info', 'This transaction has already been processed.');
-        }
-
-        $wallet = Wallet::with(['assets' => function ($query) {
-            $query->whereHas('asset', fn($q) => $q->where('code', 'NGN'));
-        }])->findOrFail($walletId);
-
         DB::beginTransaction();
+
         try {
+            $history = TransactionHistory::query()
+                ->lockForUpdate()
+                ->findOrFail($history->id);
+
+            if ($history->status === TransactionStatus::SUCCESS) {
+                DB::commit();
+
+                return response()->json([
+                    'success' => true,
+                    'tx_ref' => $history->tx_ref,
+                    'message' => 'Payment was already processed.',
+                ]);
+            }
+
+            if ($history->status !== TransactionStatus::PENDING) {
+                DB::rollBack();
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'This wallet funding checkout is no longer pending.',
+                ], 409);
+            }
+
+            $expectedAmountInKobo = (int) round(((float) $history->amount) * 100);
+            $settledAmountInKobo = (int) round(((float) $amount_settled) * 100);
+
+            if ($settledAmountInKobo !== $expectedAmountInKobo) {
+                DB::rollBack();
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'The settled amount does not match this wallet funding checkout.',
+                ], 422);
+            }
+
+            $wallet = Wallet::query()
+                ->with(['assets' => function ($query) {
+                    $query->whereHas('asset', fn ($assetQuery) => $assetQuery->where('code', 'NGN'));
+                }])
+                ->lockForUpdate()
+                ->findOrFail($history->wallet_id);
+
             $exchangeRateData = system_exchange_rate('NGN', 'NGN', $amount_settled);
-            $fee              = $exchangeRateData['fee'] ?? 0;
+            $fee = $exchangeRateData['fee'] ?? 0;
 
             $history->status = TransactionStatus::SUCCESS->value;
             $history->save();
 
             $_wallet = Wallet::with(['assets' => function ($query) {
-                $query->whereHas('asset', fn($q) => $q->where('code', 'NGN'));
+                $query->whereHas('asset', fn ($assetQuery) => $assetQuery->where('code', 'NGN'));
             }])->findOrFail(1);
 
             $_wallet_asset = $this->getOrCreateWalletAsset($_wallet, 'NGN');
@@ -180,64 +293,67 @@ class PaystackController extends Controller
             $_wallet_asset->save();
 
             $payload = [
-                'amount'      => $amount_settled,
-                'tx_ref'      => $history->tx_ref,
-                'status'      => TransactionStatus::SUCCESS->value,
-                'type'        => TransactionType::DEPOSIT->value,
+                'amount' => $amount_settled,
+                'tx_ref' => $history->tx_ref,
+                'status' => TransactionStatus::SUCCESS->value,
+                'type' => TransactionType::DEPOSIT->value,
                 'description' => "Credit to wallet Address: {$wallet->address}",
             ];
 
             Transaction::create([
-                'wallet_id'    => $_wallet->id,
-                '_wallet_id'   => $wallet->id,
-                'asset_id'     => $_wallet_asset->asset_id,
+                'wallet_id' => $_wallet->id,
+                '_wallet_id' => $wallet->id,
+                'asset_id' => $_wallet_asset->asset_id,
                 'from_address' => $wallet->address,
-                'to_address'   => $_wallet->address,
-                'status'       => TransactionStatus::SUCCESS->value,
-                'tx_ref'       => $history->tx_ref,
-                'hash'         => Transaction::NewHash($payload),
-                'description'  => "Wallet DEPOSIT: {$wallet->address} via {$_wallet->address}",
-                'type'         => TransactionType::DEPOSIT->value,
-                'amount'       => $amount_settled,
-                'network_fee'  => $fee,
-                'prev_hash'    => Transaction::last_hash(),
-                'metadata'     => [
-                    'status'  => 'success',
-                    'gateway' => 'Flutterwave',
-                    'Action'  => 'Wallet Funding',
+                'to_address' => $_wallet->address,
+                'status' => TransactionStatus::SUCCESS->value,
+                'tx_ref' => $history->tx_ref,
+                'hash' => Transaction::NewHash($payload),
+                'description' => "Wallet DEPOSIT: {$wallet->address} via {$_wallet->address}",
+                'type' => TransactionType::DEPOSIT->value,
+                'amount' => $amount_settled,
+                'network_fee' => $fee,
+                'prev_hash' => Transaction::last_hash(),
+                'metadata' => [
+                    'status' => 'success',
+                    'gateway' => 'Paystack',
+                    'Action' => 'Wallet Funding',
                 ],
             ]);
 
             $this->credit_wallet($wallet, $amount_settled, 'NGN', $_wallet, $fee);
 
             DB::commit();
+
             return response()->json([
                 'success' => true,
-                'tx_re'     => $history->tx_ref,
-                'message' =>  'Payment verification successfull.',
+                'tx_re' => $history->tx_ref,
+                'message' => 'Payment verification successful.',
             ], 200);
         } catch (\Throwable $e) {
             DB::rollBack();
             Log::error('Error processing balancing operations trace:', ['error' => $e->getMessage(), 'tx_ref' => $history->tx_ref]);
+
             return response()->json([
                 'success' => false,
-                'tx_re'     => $history->tx_ref,
-                'message' =>  'Payment verification failed.',
+                'tx_re' => $history->tx_ref,
+                'message' => 'Payment verification failed.',
             ], 500);
         }
     }
+
     protected function credit_wallet(Wallet $wallet, float $amount, string $currencySign, Wallet $_wallet, float $fee)
     {
-        if (!$_wallet) {
+        if (! $_wallet) {
             throw new Exception('Source tracking instance node configuration undefined.');
         }
 
-        $walletAsset      = $this->getOrCreateWalletAsset($wallet, $currencySign);
-        $_walletAsset     = $this->getOrCreateWalletAsset($_wallet, $currencySign);
+        $walletAsset = $this->getOrCreateWalletAsset($wallet, $currencySign);
+        $_walletAsset = $this->getOrCreateWalletAsset($_wallet, $currencySign);
         $fee_wallet_asset = $this->getOrCreateWalletAsset(Wallet::find(1), 'FD');
 
-        $walletAsset      = WalletAsset::where('id', $walletAsset->id)->lockForUpdate()->first();
-        $_walletAsset     = WalletAsset::where('id', $_walletAsset->id)->lockForUpdate()->first();
+        $walletAsset = WalletAsset::where('id', $walletAsset->id)->lockForUpdate()->first();
+        $_walletAsset = WalletAsset::where('id', $_walletAsset->id)->lockForUpdate()->first();
         $fee_wallet_asset = WalletAsset::where('id', $fee_wallet_asset->id)->lockForUpdate()->first();
 
         if ($walletAsset->status->value !== WalletAssetStatus::ACTIVE->value || $_walletAsset->status->value !== WalletAssetStatus::ACTIVE->value) {
@@ -247,7 +363,7 @@ class PaystackController extends Controller
         if ($fee <= 0) {
             $asset = Asset::where('code', $currencySign)->first();
             if ($asset && $asset->network_fee !== null && $asset->network_fee > 0) {
-                $fee    = $asset->network_fee;
+                $fee = $asset->network_fee;
                 $amount = $amount - $fee;
             }
         } else {
@@ -255,32 +371,32 @@ class PaystackController extends Controller
         }
 
         $payload = [
-            'amount'      => $amount,
-            'tx_ref'      => generate_tx_ref(),
-            'status'      => TransactionStatus::SUCCESS->value,
-            'type'        => TransactionType::DEPOSIT->value,
+            'amount' => $amount,
+            'tx_ref' => generate_tx_ref(),
+            'status' => TransactionStatus::SUCCESS->value,
+            'type' => TransactionType::DEPOSIT->value,
             'description' => "Credit to wallet Address: {$wallet->address}",
         ];
 
         $_wallet->history()->create($payload);
 
         Transaction::create([
-            'wallet_id'    => $wallet->id,
-            '_wallet_id'   => $_wallet->id,
-            'asset_id'     => $walletAsset->asset_id,
+            'wallet_id' => $wallet->id,
+            '_wallet_id' => $_wallet->id,
+            'asset_id' => $walletAsset->asset_id,
             'from_address' => $wallet->address,
-            'to_address'   => $_wallet->address,
-            'status'       => TransactionStatus::SUCCESS->value,
-            'tx_ref'       => $payload['tx_ref'],
-            'hash'         => Transaction::NewHash($payload),
-            'description'  => "Credit to wallet ID: {$wallet->address}",
-            'type'         => TransactionType::DEPOSIT->value,
-            'amount'       => $amount,
-            'network_fee'  => $fee,
-            'prev_hash'    => Transaction::last_hash(),
+            'to_address' => $_wallet->address,
+            'status' => TransactionStatus::SUCCESS->value,
+            'tx_ref' => $payload['tx_ref'],
+            'hash' => Transaction::NewHash($payload),
+            'description' => "Credit to wallet ID: {$wallet->address}",
+            'type' => TransactionType::DEPOSIT->value,
+            'amount' => $amount,
+            'network_fee' => $fee,
+            'prev_hash' => Transaction::last_hash(),
         ]);
 
-        $walletAsset->balance  += $amount;
+        $walletAsset->balance += $amount;
         $walletAsset->save();
 
         $_walletAsset->balance -= ($amount + $fee);
@@ -305,15 +421,15 @@ class PaystackController extends Controller
             return $asset->asset->code === $currencySign;
         });
 
-        if (!$walletAsset) {
-            $asset       = Asset::where('code', $currencySign)->firstOrFail();
+        if (! $walletAsset) {
+            $asset = Asset::where('code', $currencySign)->firstOrFail();
             $walletAsset = $wallet->assets()->create([
-                'asset_id'        => $asset->id,
-                'balance'         => 0,
-                'address'         => generate_wallet_address($wallet->user->id ?? 1),
-                'locked_balance'  => 0,
+                'asset_id' => $asset->id,
+                'balance' => 0,
+                'address' => generate_wallet_address($wallet->user->id ?? 1),
+                'locked_balance' => 0,
                 'pending_balance' => 0,
-                'status'          => WalletAssetStatus::ACTIVE->value,
+                'status' => WalletAssetStatus::ACTIVE->value,
             ]);
         }
 

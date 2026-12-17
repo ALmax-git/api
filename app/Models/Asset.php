@@ -3,8 +3,8 @@
 namespace App\Models;
 
 use App\Enums\AssetsType;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Asset extends Model
@@ -32,38 +32,38 @@ class Asset extends Model
     ];
 
     protected $casts = [
-        'metadata'       => 'array',
-        'is_verified'    => 'boolean',
-        'is_active'      => 'boolean',
-        'verified_at'    => 'datetime',
+        'metadata' => 'array',
+        'is_verified' => 'boolean',
+        'is_active' => 'boolean',
+        'verified_at' => 'datetime',
         'withdrawal_fee' => 'decimal:8',
-        'network_fee'    => 'decimal:8',
-        'value'          => 'float',
-        'type'           => AssetsType::class,
+        'network_fee' => 'decimal:8',
+        'value' => 'decimal:18',
+        'type' => AssetsType::class,
     ];
 
     /**
      * RELATIONSHIPS
      */
-
     public function owner()
     {
         return $this->belongsTo(User::class, 'user_id');
     }
+
     /**
      * ACCESSORS
      */
-
     public function getAvailableBalanceAttribute()
     {
-        $balance  = 0;
+        $balance = 0;
         $balance += asset_value($this, $this->balance);
+
         return max($balance, 0);
     }
+
     /**
      * SCOPES
      */
-
     public function scopeActive($query)
     {
         return $query->where('is_active', true);
@@ -82,7 +82,6 @@ class Asset extends Model
     /**
      * HELPERS
      */
-
     public function verify()
     {
         $this->is_verified = true;

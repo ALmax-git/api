@@ -113,6 +113,10 @@ class CoreXSystemAppsSeeder extends Seeder
                 'title' => 'XDev',
                 'description' => 'Manage a developer profile, register app drafts, and publish app-specific user consent and privacy policies.',
             ],
+            'com.almaxcloud.wallet' => [
+                'title' => 'Wallet',
+                'description' => 'Manage your Core X wallet, fund and transfer NGN, review transaction history, and claim eligible FADA airdrops. FADA valuation is unset and FADA transfers are unavailable pending review.',
+            ],
             'com.almaxcloud.weather' => [
                 'title' => 'Weather',
                 'description' => 'View weather information from the browser session weather provider.',

@@ -22,12 +22,15 @@ use App\Models\UserClient;
 use App\Models\XApp;
 use App\Models\XAppAuth;
 use App\Models\XDeveloper;
+use App\Services\WalletGuardService;
 use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Laravel\Jetstream\Jetstream;
 
@@ -103,7 +106,7 @@ class AuthController extends Controller
                         'source' => 'invitation',
                     ]);
                 } catch (Exception $e) {
-                    Log::error('Referral user not found: ' . $e->getMessage());
+                    Log::error('Referral user not found: '.$e->getMessage());
                 }
             }
         }
@@ -144,7 +147,7 @@ class AuthController extends Controller
                     'user_access' => user_access($user->id),
                     'has_pin' => $user->pin ? true : false,
                     'client' => [
-                        'name' => $user->client->name,
+                        'name' => $user->client?->name,
                     ],
                     'store' => ! $user->is_admin() ? null : [
                         'name' => $user->client->name,
@@ -172,7 +175,7 @@ class AuthController extends Controller
                             'bank_id' => $user->client->wallet?->bank_id ?? null,
                             'bank_name' => $user->client->wallet?->bank?->name ?? null,
                             'assets' => $user->client->wallet?->assets->map(
-                                fn($asset) => [
+                                fn ($asset) => [
                                     'balance' => $asset->balance,
                                     'address' => $asset->address,
                                     'locked_balance' => $asset->locked_balance,
@@ -217,7 +220,7 @@ class AuthController extends Controller
                         'bank_id' => $user->wallet?->bank_id ?? null,
                         'bank_name' => $user->wallet?->bank?->name ?? null,
                         'assets' => $user->wallet?->assets->map(
-                            fn($asset) => [
+                            fn ($asset) => [
                                 'balance' => $asset->balance,
                                 'address' => $asset->address,
                                 'locked_balance' => $asset->locked_balance,
@@ -253,7 +256,7 @@ class AuthController extends Controller
         $user->ownedTeams()->save(Team::forceCreate(
             [
                 'user_id' => $user->id,
-                'name' => explode(' ', $user->name, 2)[0] . "'s Team",
+                'name' => explode(' ', $user->name, 2)[0]."'s Team",
                 'personal_team' => true,
             ]
         ));
@@ -294,10 +297,11 @@ class AuthController extends Controller
         ]);
     }
 
-    public function verify_user_pin(Request $request)
+    public function verify_user_pin(Request $request, WalletGuardService $walletGuardService): JsonResponse
     {
         $validated = $request->validate([
             'pin' => ['required', 'digits_between:4,6'],
+            'purpose' => ['sometimes', 'string', Rule::in(WalletGuardService::SUPPORTED_PURPOSES)],
         ]);
 
         $user = $request->user();
@@ -317,11 +321,20 @@ class AuthController extends Controller
             ], 422);
         }
 
-        return response()->json([
+        $response = [
             'status' => true,
             'success' => true,
             'message' => 'PIN verified successfully.',
-        ]);
+        ];
+
+        if (isset($validated['purpose'])) {
+            $grant = $walletGuardService->issue($user, $validated['purpose']);
+            $response['guard_token'] = $grant['token'];
+            $response['guard_purpose'] = $validated['purpose'];
+            $response['guard_expires_at'] = $grant['expires_at']->toIso8601String();
+        }
+
+        return response()->json($response);
     }
 
     /**
@@ -353,10 +366,10 @@ class AuthController extends Controller
 
         $terminal = $deviceKey
             ? Bot::query()
-            ->where('device_key', $deviceKey)
-            ->where('client_id', $clientId)
-            ->where('status', BotStatus::ACTIVE->value)
-            ->first()
+                ->where('device_key', $deviceKey)
+                ->where('client_id', $clientId)
+                ->where('status', BotStatus::ACTIVE->value)
+                ->first()
             : null;
 
         if (! $terminal) {
@@ -370,12 +383,12 @@ class AuthController extends Controller
         $staff = $staffId === $account->id
             ? $account
             : User::query()
-            ->whereKey($staffId)
-            ->whereHas('user_clients', function ($query) use ($clientId) {
-                $query->where('client_id', $clientId)
-                    ->where('is_staff', true);
-            })
-            ->first();
+                ->whereKey($staffId)
+                ->whereHas('user_clients', function ($query) use ($clientId) {
+                    $query->where('client_id', $clientId)
+                        ->where('is_staff', true);
+                })
+                ->first();
 
         if (! $staff || ! $staff->pin || ! Hash::check($validated['pin'], $staff->pin)) {
             return response()->json([
@@ -695,7 +708,7 @@ class AuthController extends Controller
                 'user_id' => null,
                 'x_app_id' => $xapp->id,
                 'status' => 'init',
-                'token' => generate_wallet_address(0) . rand(999, 999999),
+                'token' => generate_wallet_address(0).rand(999, 999999),
             ]);
         }
         // 3. Validate application
@@ -769,7 +782,6 @@ class AuthController extends Controller
                     'locked_balance' => $user->wallet?->locked_balance ?? 0,
                     'balance' => $user->wallet?->balance ?? 0,
                     'available_balance' => $user->wallet?->available_balance ?? 0,
-                    'private_key_encrypted' => $user->wallet?->private_key_encrypted ?? null,
                     'created_by' => $user->wallet?->created_by ?? null,
                     'provider' => $user->wallet?->provider ?? null,
                     'tag' => $user->wallet?->tag ?? null,
@@ -781,7 +793,6 @@ class AuthController extends Controller
                     'last_balance_sync' => $user->wallet?->last_balance_sync ?? null,
                     'activated_at' => $user->wallet?->activated_at ?? null,
                     'deactivated_at' => $user->wallet?->deactivated_at ?? null,
-                    'pin' => $user->wallet?->pin ?? null,
                     'account_number' => $user->wallet?->account_number ?? null,
                     'account_name' => $user->wallet?->account_name ?? null,
                     'bank_id' => $user->wallet?->bank_id ?? null,
@@ -789,6 +800,65 @@ class AuthController extends Controller
                 ],
             ],
         ], 200);
+    }
+
+    public function updateProfile(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        if (! $user instanceof User) {
+            return response()->json([
+                'success' => false,
+                'message' => 'User not authenticated.',
+            ], 401);
+        }
+
+        $validated = $request->validate([
+            'name' => ['sometimes', 'required', 'string', 'max:255'],
+            'username' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'min:3',
+                'max:32',
+                'alpha_dash',
+                Rule::unique('users', 'username')->ignore($user->getKey()),
+            ],
+            'bio' => ['sometimes', 'nullable', 'string', 'max:500'],
+            'profile_photo' => [
+                'sometimes',
+                'nullable',
+                'image',
+                'mimes:jpg,jpeg,png,webp',
+                'max:5120',
+                'dimensions:max_width=3000,max_height=3000',
+            ],
+        ]);
+
+        $user->fill(Arr::only($validated, ['name', 'username', 'bio']));
+        $user->save();
+
+        if ($request->hasFile('profile_photo')) {
+            $user->updateProfilePhoto(
+                $request->file('profile_photo'),
+                'profile-photos/'.$user->getKey(),
+            );
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Profile updated.',
+            'user' => [
+                'id' => make_uuid($user->id, 'user'),
+                'uuid' => make_uuid($user->id, 'user'),
+                'name' => $user->name,
+                'username' => $user->username,
+                'email' => $user->email,
+                'phone_number' => $user->phone_number,
+                'bio' => $user->bio,
+                'profile_photo_url' => $user->profile_photo_url,
+            ],
+        ]);
     }
 
     public function clientConfig(Request $request): JsonResponse
@@ -1069,7 +1139,7 @@ class AuthController extends Controller
                                 'bank_id' => $user->client->wallet?->bank_id ?? null,
                                 'bank_name' => $user->client->wallet?->bank?->name ?? null,
                                 'assets' => $user->client->wallet?->assets->map(
-                                    fn($asset) => [
+                                    fn ($asset) => [
                                         'balance' => $asset->balance,
                                         'address' => $asset->address,
                                         'locked_balance' => $asset->locked_balance,
@@ -1114,7 +1184,7 @@ class AuthController extends Controller
                             'bank_id' => $user->wallet?->bank_id ?? null,
                             'bank_name' => $user->wallet?->bank?->name ?? null,
                             'assets' => $user->wallet?->assets->map(
-                                fn($asset) => [
+                                fn ($asset) => [
                                     'balance' => $asset->balance,
                                     'address' => $asset->address,
                                     'locked_balance' => $asset->locked_balance,
@@ -1262,7 +1332,7 @@ class AuthController extends Controller
                             'bank_id' => $user->client->wallet?->bank_id ?? null,
                             'bank_name' => $user->client->wallet?->bank?->name ?? null,
                             'assets' => $user->client->wallet?->assets->map(
-                                fn($asset) => [
+                                fn ($asset) => [
                                     'balance' => $asset->balance,
                                     'address' => $asset->address,
                                     'locked_balance' => $asset->locked_balance,
@@ -1307,7 +1377,7 @@ class AuthController extends Controller
                         'bank_id' => $user->wallet?->bank_id ?? null,
                         'bank_name' => $user->wallet?->bank?->name ?? null,
                         'assets' => $user->wallet?->assets->map(
-                            fn($asset) => [
+                            fn ($asset) => [
                                 'balance' => $asset->balance,
                                 'address' => $asset->address,
                                 'locked_balance' => $asset->locked_balance,
@@ -1431,9 +1501,9 @@ class AuthController extends Controller
         return response()->json([
             'success' => true,
             'data' => $client->products->map(
-                fn($p) => [
+                fn ($p) => [
                     'id' => $p->id,
-                    'uuid' => '#' . make_uuid($p->id, 'product'),
+                    'uuid' => '#'.make_uuid($p->id, 'product'),
                     'name' => $p->name,
                     'brand' => $p->brand,
                     'sub_title' => $p->sub_title,
@@ -1450,16 +1520,16 @@ class AuthController extends Controller
                     // IMPORTANT
                     'labels' => $p->labels
                         ->map(
-                            fn($label) => [
+                            fn ($label) => [
                                 'id' => $label->id,
                                 'status' => $label->status,
-                                'uuid' => '#' . make_uuid($label->id, 'label'),
+                                'uuid' => '#'.make_uuid($label->id, 'label'),
                             ],
                         )
                         ->values(),
                     'sale_units' => $p->sale_units
                         ->map(
-                            fn($sale_unit) => [
+                            fn ($sale_unit) => [
                                 'quantity' => $sale_unit->quantity,
                                 'label' => $sale_unit->label,
                                 'price' => $sale_unit->price,
@@ -1514,10 +1584,10 @@ class AuthController extends Controller
             ->where('status', '!=', BranchStatus::TERMINATED->value)
             ->get()
             ->map(
-                fn($branche) => [
+                fn ($branche) => [
                     'id' => $branche->id,
                     'manager' => $branche->manager->name,
-                    'address' => $branche->address->country->flag . $branche->address->country->name . ' ' . $branche->address->state->name . ' ' . $branche->address->city->name . ' ' . $branche->address->address_line_1 ?? $branche->address->street . ' ' . $branche->address->phone_number,
+                    'address' => $branche->address->country->flag.$branche->address->country->name.' '.$branche->address->state->name.' '.$branche->address->city->name.' '.$branche->address->address_line_1 ?? $branche->address->street.' '.$branche->address->phone_number,
                     'name' => $branche->name,
                     'code' => $branche->code,
                     'email' => $branche->email,
@@ -1547,7 +1617,7 @@ class AuthController extends Controller
     {
 
         $staffs = $client->staffs()->map(
-            fn($user) => [
+            fn ($user) => [
                 'id' => make_uuid($user->id, 'user'),
                 'name' => $user->name,
                 'username' => $user->username,

@@ -3,8 +3,8 @@
 namespace App\Models;
 
 use App\Enums\WalletAssetStatus;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class WalletAsset extends Model
@@ -25,17 +25,16 @@ class WalletAsset extends Model
     ];
 
     protected $casts = [
-        'balance'         => 'float',
-        'locked_balance'  => 'decimal:8',
-        'pending_balance' => 'decimal:8',
-        'metadata'        => 'array',
-        'status'                => WalletAssetStatus::class,
+        'balance' => 'decimal:18',
+        'locked_balance' => 'decimal:18',
+        'pending_balance' => 'decimal:18',
+        'metadata' => 'array',
+        'status' => WalletAssetStatus::class,
     ];
 
     /**
      * RELATIONSHIPS
      */
-
     public function wallet()
     {
         return $this->belongsTo(Wallet::class);
@@ -61,17 +60,17 @@ class WalletAsset extends Model
     /**
      * ACCESSORS
      */
-
     public function getAvailableBalanceAttribute()
     {
-        $balance  = 0;
+        $balance = 0;
         $balance += asset_value($this->asset, $this->balance - $this->locked_balance);
+
         return max($balance, 0);
     }
+
     /**
      * SCOPES
      */
-
     public function scopeActive($query)
     {
         return $query->where('status', 'active');
@@ -90,7 +89,6 @@ class WalletAsset extends Model
     /**
      * HELPERS — safe financial operations
      */
-
     public function credit($amount)
     {
         $this->balance += $amount;
