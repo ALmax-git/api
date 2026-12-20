@@ -112,6 +112,7 @@ Route::prefix('v1/')->group(function () {
             Route::get('client-options', [OsSystemAdminController::class, 'clientOptions'])->middleware('throttle:60,1');
             Route::get('clients', [OsSystemAdminController::class, 'clients'])->middleware('throttle:60,1');
             Route::put('clients/{client}', [OsSystemAdminController::class, 'updateClient'])->whereNumber('client')->middleware('throttle:30,1');
+            Route::post('clients/{client}/licenses', [OsSystemAdminController::class, 'issueClientLicense'])->whereNumber('client')->middleware('throttle:10,1');
             Route::get('developers', [OsSystemAdminController::class, 'developers'])->middleware('throttle:60,1');
             Route::put('developers/{developer}', [OsSystemAdminController::class, 'updateDeveloper'])->whereNumber('developer')->middleware('throttle:30,1');
             Route::get('domains', [OsSystemAdminController::class, 'domains'])->middleware('throttle:60,1');

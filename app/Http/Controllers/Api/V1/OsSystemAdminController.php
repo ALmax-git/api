@@ -9,6 +9,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Client;
 use App\Models\Domain;
 use App\Models\License;
+use App\Models\User;
 use App\Models\XDeveloper;
 use BackedEnum;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -16,10 +17,14 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class OsSystemAdminController extends Controller
 {
+    private const int CoreXSoftwareId = 1;
+
     private const int PageSize = 30;
 
     public function clients(Request $request): JsonResponse
@@ -57,10 +62,10 @@ class OsSystemAdminController extends Controller
         $clients = $query->orderByDesc('id')->paginate($validated['per_page'] ?? self::PageSize);
         $licenseByClientId = License::query()
             ->whereIn('client_id', $clients->getCollection()->modelKeys())
-            ->where('software_id', 1)
+            ->where('software_id', self::CoreXSoftwareId)
             ->whereNotNull('activated_at')
             ->orderByDesc('id')
-            ->get(['client_id', 'status', 'type', 'expires_at'])
+            ->get(['id', 'client_id', 'status', 'type', 'activated_at', 'expires_at'])
             ->unique('client_id')
             ->keyBy('client_id');
 
@@ -115,6 +120,8 @@ class OsSystemAdminController extends Controller
         $validated = $request->validate([
             'status' => ['sometimes', 'required', Rule::enum(ClientStatus::class)],
             'is_verified' => ['sometimes', 'required', 'boolean'],
+            'is_registered' => ['sometimes', 'required', 'boolean'],
+            'accept_e_payments' => ['sometimes', 'required', 'boolean'],
         ]);
         abort_if($validated === [], 422, 'Choose a client status or verification value to update.');
 
@@ -129,13 +136,100 @@ class OsSystemAdminController extends Controller
                     $client->fresh(['owner:id,name,email', 'category:id,title']),
                     License::query()
                         ->where('client_id', $client->id)
-                        ->where('software_id', 1)
+                        ->where('software_id', self::CoreXSoftwareId)
                         ->whereNotNull('activated_at')
                         ->orderByDesc('id')
-                        ->first(['client_id', 'status', 'type', 'expires_at']),
+                        ->first(['id', 'client_id', 'status', 'type', 'activated_at', 'expires_at']),
                 ),
             ],
         ]);
+    }
+
+    public function issueClientLicense(Request $request, Client $client): JsonResponse
+    {
+        $this->authorizeSystemAdmin($request);
+
+        $validated = $request->validate([
+            'type' => ['required', Rule::in(['trial', 'subscription', 'lifetime'])],
+            'expires_at' => [
+                'nullable',
+                'date',
+                'after:today',
+                Rule::requiredIf(fn (): bool => in_array($request->input('type'), ['trial', 'subscription'], true)),
+                Rule::prohibitedIf(fn (): bool => $request->input('type') === 'lifetime'),
+            ],
+        ]);
+
+        $license = DB::transaction(function () use ($client, $validated): License {
+            $lockedClient = Client::query()->lockForUpdate()->findOrFail($client->getKey());
+            $activeLicense = License::query()
+                ->where('client_id', $lockedClient->getKey())
+                ->where('software_id', self::CoreXSoftwareId)
+                ->where('status', 'active')
+                ->whereNotNull('activated_at')
+                ->where(fn (Builder $query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+                ->lockForUpdate()
+                ->first();
+
+            abort_if($activeLicense, 409, 'This client already has an active Core X license.');
+
+            $owner = User::query()->findOrFail($lockedClient->user_id);
+            $issuedAt = now();
+            $expiresAt = $validated['expires_at'] ?? null;
+            do {
+                $licenseKey = Str::upper(Str::random(48));
+            } while (License::withTrashed()->where('key', $licenseKey)->exists());
+
+            $expiryLabel = $expiresAt ?? 'Never';
+            $licenseHash = Hash::make($licenseKey.'|'.$lockedClient->getKey().'|'.$issuedAt->timestamp);
+            $certificate = <<<CERTIFICATE
+                -----BEGIN ALMAX LICENSE CERTIFICATE-----
+                Type:: {$validated['type']}
+                Active:: Yes
+                Issued:: {$issuedAt->toDateTimeString()}
+                Expire:: {$expiryLabel}
+                Payment:: Manual Core X admin issuance
+                Owner:: {$owner->name}
+                Client:: {$lockedClient->name}
+                Namespace:: com.almaxcloud.corex
+                License Key:: {$licenseKey}
+                Hash:: {$licenseHash}
+                -----END ALMAX LICENSE CERTIFICATE-----
+                CERTIFICATE;
+
+            $license = License::query()->create([
+                'certificate' => $certificate,
+                'user_id' => $owner->getKey(),
+                'client_id' => $lockedClient->getKey(),
+                'software_id' => self::CoreXSoftwareId,
+                'key' => $licenseKey,
+                'type' => $validated['type'],
+                'status' => 'active',
+                'activated_at' => $issuedAt,
+                'expires_at' => $expiresAt,
+            ]);
+
+            $lockedClient->status = ClientStatus::ACTIVE;
+            $lockedClient->save();
+
+            return $license;
+        }, attempts: 3);
+
+        return response()->json([
+            'data' => [
+                'license' => [
+                    'id' => $license->getKey(),
+                    'type' => $license->type,
+                    'status' => $license->status,
+                    'activated_at' => $license->activated_at?->toISOString(),
+                    'expires_at' => $license->expires_at?->toISOString(),
+                ],
+                'client' => $this->serializeClient(
+                    $client->fresh(['owner:id,name,email', 'category:id,title']),
+                    $license,
+                ),
+            ],
+        ], 201);
     }
 
     public function developers(Request $request): JsonResponse
@@ -315,6 +409,7 @@ class OsSystemAdminController extends Controller
             'status' => $this->enumValue($client->status),
             'is_verified' => (bool) $client->is_verified,
             'is_registered' => (bool) $client->is_registered,
+            'accept_e_payments' => (bool) $client->accept_e_payments,
             'owner' => $client->owner ? [
                 'id' => $client->owner->id,
                 'name' => $client->owner->name,
@@ -325,9 +420,11 @@ class OsSystemAdminController extends Controller
                 'title' => $client->category->title,
             ] : null,
             'corex_license' => [
+                'id' => $license?->getKey(),
                 'active' => $licenseIsActive,
                 'status' => $licenseStatus,
                 'type' => $license?->type,
+                'activated_at' => $license?->activated_at?->toISOString(),
                 'expires_at' => $license?->expires_at?->toISOString(),
             ],
         ];
