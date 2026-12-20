@@ -9,38 +9,35 @@ use App\Enums\DepartmentStatus;
 use App\Enums\DepartmentTypeStatus;
 use App\Enums\OrderStatus;
 use App\Enums\UserStatus;
-use App\Enums\WalletType;
 use App\Models\Concerns\HasMeta;
-use Illuminate\Database\Eloquent\Collection;
+use Database\Factories\UserFactory;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasOneThrough;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
-use Illuminate\Support\Facades\Auth;
 use Laravel\Fortify\TwoFactorAuthenticatable;
 use Laravel\Jetstream\HasProfilePhoto;
 use Laravel\Jetstream\HasTeams;
 use Laravel\Sanctum\HasApiTokens;
 
-use Illuminate\Database\Eloquent\Casts\Attribute;
-use Illuminate\Database\Eloquent\SoftDeletes;
-
 class User extends Authenticatable
 {
     use HasApiTokens;
-    use HasMeta;
 
-    use SoftDeletes;
-
-    /** @use HasFactory<\Database\Factories\UserFactory> */
+    /** @use HasFactory<UserFactory> */
     use HasFactory;
+
+    use HasMeta;
     use HasProfilePhoto;
     use HasTeams;
     use Notifiable;
+    use SoftDeletes;
     use TwoFactorAuthenticatable;
 
     /**
@@ -69,7 +66,7 @@ class User extends Authenticatable
         'address',
         'date_of_birth',
         'last_seen_at',
-        'account_type', # ['standard', 'agent', 'personal', ]
+        'account_type', // ['standard', 'agent', 'personal', ]
         'status',
         'preferences',
         'documents_id',
@@ -101,8 +98,8 @@ class User extends Authenticatable
         'id_number',
         'next_of_kin_id',
         'signature_id',
-        "relation_with_kin",
-        'meta'
+        'relation_with_kin',
+        'meta',
     ];
 
     /**
@@ -134,50 +131,50 @@ class User extends Authenticatable
     protected function casts(): array
     {
         return [
-            'email_verified_at'     => 'datetime',
-            'password'              => 'hashed',
-            'last_seen_at'          => 'datetime',
-            'date_of_birth'         => 'datetime',
+            'email_verified_at' => 'datetime',
+            'password' => 'hashed',
+            'last_seen_at' => 'datetime',
+            'date_of_birth' => 'datetime',
             // 'client_id'             => 'integer',
-            'country_id'            => 'integer',
-            'state_id'              => 'integer',
-            'city_id'               => 'integer',
-            'meta'                  => 'array',
-            'status'                => UserStatus::class,
+            'country_id' => 'integer',
+            'state_id' => 'integer',
+            'city_id' => 'integer',
+            'meta' => 'array',
+            'status' => UserStatus::class,
         ];
     }
-
 
     protected function invites(): Attribute
     {
         return Attribute::get(
-            fn() => collect($this->get_meta_value('invites', []))
+            fn () => collect($this->get_meta_value('invites', []))
         );
     }
 
     protected function referrals(): Attribute
     {
         return Attribute::get(
-            fn() => collect($this->get_meta_value('referrals', []))
+            fn () => collect($this->get_meta_value('referrals', []))
         );
     }
 
     public function is_developer(string $app_namespace): bool
     {
         $xapp = XApp::where('name', $app_namespace)->first();
-        if (!$xapp) {
+        if (! $xapp) {
             return false;
         }
         if ($xapp->status != 'published') {
             return false;
         }
-        $devs  = XDeveloper::where('user_id', $this->id)->get();
+        $devs = XDeveloper::where('user_id', $this->id)->get();
         if ($devs) {
             foreach ($devs as $dev) {
                 if ($xapp->developer->id == $dev->id) {
                     return true;
                 }
             }
+
             return false;
         } else {
             return false;
@@ -312,6 +309,7 @@ class User extends Authenticatable
             'level_id'
         )->where('user_clients.client_id', $this->client_id);
     }
+
     public function next_of_kin(): HasOneThrough
     {
         return $this->hasOneThrough(
@@ -323,6 +321,7 @@ class User extends Authenticatable
             'kin_id'
         );
     }
+
     public function referee(): HasOneThrough
     {
         return $this->hasOneThrough(
@@ -334,11 +333,11 @@ class User extends Authenticatable
             '_user_id'
         );
     }
+
     public function _next_of_kin()
     {
         return $this->hasOne(UserNextOfKin::class, 'user_id');
     }
-
 
     public function _referees(): HasMany
     {
@@ -427,9 +426,8 @@ class User extends Authenticatable
 
     public function leave_records(): HasMany
     {
-        return $this->hasMany(\App\Models\UserLeaveRequest::class);
+        return $this->hasMany(UserLeaveRequest::class);
     }
-
 
     public function cart_items(): HasMany
     {
@@ -443,7 +441,7 @@ class User extends Authenticatable
 
     public function equity_applications(): HasMany
     {
-        return $this->hasMany(\App\Models\EquityApplication::class, 'user_id');
+        return $this->hasMany(EquityApplication::class, 'user_id');
     }
 
     public function selected_cart_items(): HasMany
@@ -451,7 +449,7 @@ class User extends Authenticatable
         return $this->hasMany(Cart::class)->where('is_selected', true);
     }
 
-    public function wallets(): hasMany
+    public function wallets(): HasMany
     {
         return $this->hasMany(Wallet::class, 'user_id');
     }
@@ -460,21 +458,27 @@ class User extends Authenticatable
     {
         return $this->hasOne(Wallet::class, 'user_id')->where('is_default', true)->withDefault(function (Wallet $wallet, User $user) {
             $wallet->forceFill([
-                'user_id'      => $user->id,
-                'label'           => 'Personal Wallet',
-                'address'         => generate_wallet_address($user->id),
-                'number'          => $user->telephone ?? null,
-                'balance'         => 0.00,
-                'locked_balance'  => 0.00,
-                'is_default'      => true,
+                'user_id' => $user->id,
+                'label' => 'Personal Wallet',
+                'address' => generate_wallet_address($user->id),
+                'number' => $user->telephone ?? null,
+                'balance' => 0.00,
+                'locked_balance' => 0.00,
+                'is_default' => true,
                 'private_key_encrypted' => '',
                 'is_cold_storage' => false,
-                'status'          => 'active',
-                'created_by'      => 'system',
+                'status' => 'active',
+                'created_by' => 'system',
             ]);
             $user->wallets()->save($wallet);
         });
     }
+
+    public function kycApplications(): HasMany
+    {
+        return $this->hasMany(KycApplication::class);
+    }
+
     public function country(): BelongsTo
     {
         return $this->belongsTo(Country::class, 'country_id');
@@ -489,6 +493,7 @@ class User extends Authenticatable
     {
         return $this->belongsTo(City::class, 'city_id');
     }
+
     public function roles(): BelongsToMany
     {
         return $this->belongsToMany(Role::class, 'user_roles')
@@ -568,8 +573,10 @@ class User extends Authenticatable
             $this->meta = $meta;
             $this->save();
         }
+
         return $trust_score;
     }
+
     public function get_leave_route(): array
     {
         return app('App\Services\LeaveRouteService')->get_approval_route($this);

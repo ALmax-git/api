@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Exceptions\WalletPaymentUnavailableException;
 use App\Http\Controllers\Controller;
 use App\Models\Client;
 use App\Models\License;
@@ -11,12 +12,15 @@ use App\Models\XApp;
 use App\Models\XAppPolicy;
 use App\Models\XDeveloper;
 use App\Models\XUserInstallation;
+use App\Services\AppInstallPaymentService;
+use DomainException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
@@ -26,22 +30,31 @@ class OsAppController extends Controller
 
     private const string XDevNamespace = 'com.almaxcloud.xdev';
 
-    public function bootstrap(Request $request): JsonResponse
+    private const string WalletServiceNamespace = 'com.almaxcloud.wallet';
+
+    public function bootstrap(Request $request, AppInstallPaymentService $appPayments): JsonResponse
     {
         $user = $this->currentUser($request);
+        if (! $appPayments->isSchemaReady()) {
+            return response()->json([
+                'success' => false,
+                'message' => 'App installation pricing is not configured yet.',
+            ], 503);
+        }
         $coreX = $this->systemApp(self::CoreXNamespace);
         $coreX->load([
             'activePolicy',
-            'installations' => fn (Relation $query) => $query->where('user_id', $user->id),
+            'installations' => fn(Relation $query) => $query->where('user_id', $user->id),
         ]);
         $apps = XApp::query()
             ->with([
                 'activePolicy',
-                'installations' => fn (Relation $query) => $query->where('user_id', $user->id),
+                'installations' => fn(Relation $query) => $query->where('user_id', $user->id),
             ])
             ->where('is_system', true)
             ->where('status', 'published')
             ->where('name', '!=', self::CoreXNamespace)
+            ->where('name', '!=', self::WalletServiceNamespace)
             ->orderBy('tagline')
             ->orderBy('name')
             ->get();
@@ -49,56 +62,88 @@ class OsAppController extends Controller
         return response()->json([
             'data' => [
                 'corex' => $this->serializeInstallation($coreX),
-                'apps' => $apps->map(fn (XApp $app): array => $this->serializeInstallation($app))->values(),
+                'apps' => $apps->map(fn(XApp $app): array => $this->serializeInstallation($app))->values(),
             ],
         ]);
     }
 
-    public function acceptConsent(Request $request): JsonResponse
+    public function acceptConsent(Request $request, AppInstallPaymentService $appPayments): JsonResponse
     {
         $validated = $request->validate([
             'accept_corex' => ['required', 'accepted'],
             'recommended_app_ids' => ['sometimes', 'array', 'max:50'],
             'recommended_app_ids.*' => ['integer', 'distinct', 'exists:x_apps,id'],
+            'expected_install_total_minor' => ['sometimes', 'integer', 'min:0'],
+            'guard_token' => ['sometimes', 'nullable', 'string', 'regex:/\A[a-f0-9]{64}\z/'],
         ]);
         $user = $this->currentUser($request);
 
-        $installedNamespaces = DB::transaction(function () use ($request, $user, $validated): array {
-            $coreX = $this->systemApp(self::CoreXNamespace, lockForUpdate: true);
-            $corePolicy = $coreX->activePolicy()->lockForUpdate()->first();
-            abort_unless($corePolicy, 409, 'Core X has no active consent policy.');
-            $this->installForUser($user, $coreX, $corePolicy, requireConsent: true, ipAddress: $request->ip());
+        try {
+            $installedNamespaces = DB::transaction(function () use ($request, $user, $validated, $appPayments): array {
+                $coreX = $this->systemApp(self::CoreXNamespace, lockForUpdate: true);
+                $corePolicy = $coreX->activePolicy()->lockForUpdate()->first();
+                abort_unless($corePolicy, 409, 'Core X has no active consent policy.');
+                $this->installForUser($user, $coreX, $corePolicy, requireConsent: true, ipAddress: $request->ip());
 
-            $recommendedIds = array_map('intval', $validated['recommended_app_ids'] ?? []);
-            if ($recommendedIds === []) {
-                return [$coreX->name];
-            }
+                $recommendedIds = array_map('intval', $validated['recommended_app_ids'] ?? []);
+                if ($recommendedIds === []) {
+                    return [$coreX->name];
+                }
 
-            abort_unless(
-                $this->hasLicensedWorkspace($user),
-                403,
-                'Complete workspace setup and activate its Core X license before installing apps.',
-            );
+                abort_unless(
+                    $this->hasLicensedWorkspace($user),
+                    403,
+                    'Complete workspace setup and activate its Core X license before installing apps.',
+                );
 
-            $apps = XApp::query()
-                ->with('activePolicy')
-                ->whereIn('id', $recommendedIds)
-                ->where('is_system', true)
-                ->where('status', 'published')
-                ->where('name', '!=', self::CoreXNamespace)
-                ->lockForUpdate()
-                ->get();
+                $apps = XApp::query()
+                    ->with('activePolicy')
+                    ->whereIn('id', $recommendedIds)
+                    ->where('is_system', true)
+                    ->where('status', 'published')
+                    ->where('name', '!=', self::CoreXNamespace)
+                    ->where('name', '!=', self::WalletServiceNamespace)
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get();
 
-            abort_unless($apps->count() === count($recommendedIds), 422, 'One or more selected apps are unavailable.');
+                abort_unless($apps->count() === count($recommendedIds), 422, 'One or more selected apps are unavailable.');
 
-            foreach ($apps as $app) {
-                $policy = $app->activePolicy;
-                abort_unless(! $app->requires_consent || $policy, 409, "{$app->tagline} has no active consent policy.");
-                $this->installForUser($user, $app, $policy, requireConsent: $app->requires_consent, ipAddress: $request->ip());
-            }
+                $purchaseReceipts = $appPayments->chargeForApps(
+                    $user,
+                    $apps,
+                    $validated['guard_token'] ?? null,
+                    isset($validated['expected_install_total_minor'])
+                        ? (int) $validated['expected_install_total_minor']
+                        : null,
+                );
 
-            return [$coreX->name, ...$apps->pluck('name')->all()];
-        });
+                foreach ($apps as $app) {
+                    $policy = $app->activePolicy;
+                    abort_unless(! $app->requires_consent || $policy, 409, "{$app->tagline} has no active consent policy.");
+                    $this->installForUser(
+                        $user,
+                        $app,
+                        $policy,
+                        requireConsent: $app->requires_consent,
+                        ipAddress: $request->ip(),
+                        purchaseReceipt: $purchaseReceipts[$app->getKey()] ?? null,
+                    );
+                }
+
+                return [$coreX->name, ...$apps->pluck('name')->all()];
+            }, attempts: 3);
+        } catch (WalletPaymentUnavailableException $exception) {
+            return response()->json([
+                'success' => false,
+                'message' => $exception->getMessage(),
+            ], 503);
+        } catch (DomainException $exception) {
+            return response()->json([
+                'success' => false,
+                'message' => $exception->getMessage(),
+            ], 422);
+        }
 
         return response()->json([
             'data' => [
@@ -118,6 +163,7 @@ class OsAppController extends Controller
 
         $app = XApp::query()->findOrFail($appId);
         abort_if($app->name === self::CoreXNamespace, 403, 'Core X is required to manage this account.');
+        abort_if($app->name === self::WalletServiceNamespace, 403, 'Wallet is a Core X service and cannot be uninstalled.');
 
         $uninstalled = DB::transaction(function () use ($app, $user): bool {
             $installation = XUserInstallation::query()
@@ -159,7 +205,7 @@ class OsAppController extends Controller
                     ->with('activePolicy')
                     ->orderByDesc('id')
                     ->get()
-                    ->map(fn (XApp $app): array => $this->serializeDeveloperApp($app))
+                    ->map(fn(XApp $app): array => $this->serializeDeveloperApp($app))
                     ->values() ?? [],
             ],
         ]);
@@ -286,7 +332,7 @@ class OsAppController extends Controller
                 'required',
                 'string',
                 'max:50',
-                Rule::unique('x_app_policies', 'version')->where(fn (QueryBuilder $query) => $query->where('x_app_id', $app->id)),
+                Rule::unique('x_app_policies', 'version')->where(fn(QueryBuilder $query) => $query->where('x_app_id', $app->id)),
             ],
             'terms_of_service' => ['required', 'string', 'min:20', 'max:50000'],
             'privacy_policy' => ['required', 'string', 'min:20', 'max:50000'],
@@ -343,6 +389,7 @@ class OsAppController extends Controller
         ?XAppPolicy $policy,
         bool $requireConsent,
         ?string $ipAddress,
+        ?array $purchaseReceipt = null,
     ): void {
         abort_unless(! $requireConsent || $policy, 409, "{$app->tagline} has no active consent policy.");
 
@@ -374,6 +421,10 @@ class OsAppController extends Controller
             $installation->consent_ip_address = $ipAddress;
         }
 
+        if ($purchaseReceipt !== null) {
+            $installation->forceFill($purchaseReceipt);
+        }
+
         $installation->save();
     }
 
@@ -388,6 +439,11 @@ class OsAppController extends Controller
                     && (int) $installation->agreed_policy_id === (int) $policy->id
                     && $installation->consented_at !== null));
 
+        $purchased = $installation?->purchase_transaction_id !== null
+            || $installation?->purchase_ledger_transaction_id !== null
+            || $installation?->purchased_at !== null;
+        $grandfathered = $installation?->is_grandfathered === true;
+
         return [
             'id' => $app->id,
             'namespace' => $app->name,
@@ -398,6 +454,11 @@ class OsAppController extends Controller
             'status' => $app->status,
             'is_system' => $app->is_system,
             'requires_consent' => $app->requires_consent,
+            'install_price_minor' => (int) $app->install_price_minor,
+            'purchased' => $purchased,
+            'grandfathered' => $grandfathered,
+            'already_owned' => $purchased || $grandfathered,
+            'purchase_amount_minor' => $installation?->purchase_amount_minor,
             'installed' => $installed,
             'consented' => $consented,
             'installed_and_consented' => $consented,
@@ -452,27 +513,13 @@ class OsAppController extends Controller
             return false;
         }
 
-        $hasWorkspaceAccess = Client::query()
-            ->whereKey($user->client_id)
-            ->whereNull('deleted_at')
-            ->where(function (Builder $query) use ($user): void {
-                $query->where('user_id', $user->id)
-                    ->orWhereIn('clients.id', UserClient::query()
-                        ->select('client_id')
-                        ->where('user_id', $user->id)
-                        ->whereNull('deleted_at'));
-            })
-            ->exists();
-        if (! $hasWorkspaceAccess) {
-            return false;
-        }
 
         return License::query()
             ->where('client_id', $user->client_id)
             ->where('software_id', 1)
             ->where('status', 'active')
             ->whereNotNull('activated_at')
-            ->where(fn (Builder $query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->where(fn(Builder $query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->exists();
     }
 

@@ -242,7 +242,7 @@
                 <!-- SDK Download Banner in Sidebar -->
                 <div class="glass-panel border-core-cyan/30 relative overflow-hidden rounded-xl border p-4 text-left">
                     <div class="absolute -bottom-6 -right-6 h-24 w-24 rounded-full bg-cyan-500/10 blur-xl"></div>
-                    <h4 class="mb-1 text-xs font-semibold text-white">Core-X CLI & SDK v0.1.0</h4>
+                    <h4 class="mb-1 text-xs font-semibold text-white">Core-X CLI & SDK v0.1.2</h4>
                     <p class="mb-3 text-[11px] text-slate-400">Install the browser SDK or run the interactive X-Engine terminal.</p>
                     <div class="border-core-border text-core-cyan flex items-center justify-between rounded border bg-black/80 p-2 font-mono text-[10px]">
                         <span>npm i @almaxcloud/core-x</span>
@@ -317,9 +317,118 @@ console.log(account);</code></pre>
   accept_corex: true,
   recommended_app_ids: [12, 18]
 });</code></pre><p class="mt-3 text-xs leading-5 text-slate-400">Recommended apps must be published system apps. Installing them requires a licensed active workspace; app services check installation and current consent.</p></div>
-                    <div class="border-core-border flex justify-between border-t pt-6"><button class="text-xs text-slate-400 hover:text-white" @click="navigateTo('quickstart')">Previous: Quickstart</button><button class="text-core-cyan text-xs font-semibold hover:underline" @click="navigateTo('windows-api')">Next: API reference</button></div>
+                    <div class="border-core-border flex justify-between border-t pt-6"><button class="text-xs text-slate-400 hover:text-white" @click="navigateTo('quickstart')">Previous: Quickstart</button><button class="text-core-cyan text-xs font-semibold hover:underline" @click="navigateTo('oauth')">Next: Continue with Core-X</button></div>
                 </section>
 
+                <section class="animate-fadeIn space-y-8" x-show="activeDocId === 'oauth'">
+                    <div class="border-core-border border-b pb-6">
+                        <span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Identity · OAuth 2.0</span>
+                        <h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Continue with Core-X</h1>
+                        <p class="max-w-3xl text-sm leading-6 text-slate-400">Core-X is the OAuth 2.0 authorization server for shared account sign-in. Integrations use Authorization Code with PKCE S256, explicit user consent, short-lived access tokens, and scoped user information. Password and implicit grants are not supported.</p>
+                    </div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5">
+                        <h2 class="mb-3 font-semibold text-white">Register an OAuth client</h2>
+                        <p class="mb-3 text-xs leading-5 text-slate-300">Publish your app in XDev, then configure OAuth while signed in with the developer account that owns it and has XDev installed. Register exact redirect URIs. Public clients may use HTTPS, localhost HTTP for development, or an app-owned native scheme. Confidential clients must use HTTPS.</p>
+                        <pre class="overflow-x-auto rounded-lg bg-slate-950 p-4 font-mono text-xs leading-6 text-slate-200"><code>PUT /api/v1/os/developer/apps/{appId}/oauth
+Authorization: Bearer &lt;core-x-session-token&gt;
+Content-Type: application/json
+
+{
+  "client_type": "public",
+  "redirect_uris": ["https://app.example.com/oauth/callback"],
+  "allowed_scopes": ["profile", "email"],
+  "webhook_url": "https://app.example.com/hooks/core-x",
+  "webhook_events": ["user.authorized"]
+}</code></pre>
+                        <p class="mt-3 text-xs leading-5 text-slate-400">The response includes client_id and, when configured, a webhook signing secret. Save each secret when returned; Core-X never returns stored secrets again. The client secret is returned only when creating a confidential client. To rotate client credentials, disable the integration and register it again. Use GET on the same route to read non-secret settings, POST /api/v1/os/developer/apps/{appId}/oauth/webhook-secret to rotate the webhook secret, and DELETE that route to revoke the client.</p>
+                    </div>
+                    <div class="glass-panel border-core-border overflow-hidden rounded-xl border">
+                        <div class="border-core-border border-b bg-slate-950 px-4 py-3"><h2 class="font-semibold text-white">Authorization and account endpoints</h2></div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full min-w-[680px] text-left text-xs">
+                                <thead class="border-core-border border-b font-mono text-slate-400"><tr><th class="p-3">Method</th><th class="p-3">Path</th><th class="p-3">Purpose</th></tr></thead>
+                                <tbody class="divide-core-border divide-y text-slate-300">
+                                    <tr><td class="p-3 text-sky-400">GET</td><td class="p-3 font-mono text-core-cyan">/oauth/authorize</td><td class="p-3">Interactive sign-in and consent. Requires response_type=code and PKCE S256.</td></tr>
+                                    <tr><td class="p-3 text-emerald-400">POST</td><td class="p-3 font-mono text-core-cyan">/oauth/token</td><td class="p-3">Exchange an authorization code or refresh token. Use form encoding.</td></tr>
+                                    <tr><td class="p-3 text-sky-400">GET</td><td class="p-3 font-mono text-core-cyan">/api/v1/oauth/userinfo</td><td class="p-3">Read only claims granted by the access token scopes.</td></tr>
+                                    <tr><td class="p-3 text-emerald-400">POST</td><td class="p-3 font-mono text-core-cyan">/api/v1/oauth/revoke</td><td class="p-3">Revoke the current access token and its refresh token.</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="grid gap-4 lg:grid-cols-2">
+                        <article class="glass-panel border-core-border rounded-xl border p-5">
+                            <h2 class="mb-2 font-semibold text-white">Public browser app</h2>
+                            <p class="mb-3 text-xs leading-5 text-slate-300">Do not ship a client secret to a browser. Generate state and a verifier with the SDK, redirect the user, then validate state and exchange the returned code.</p>
+                            <pre class="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-xs leading-6 text-slate-200"><code>import { CoreXOAuthClient } from "@almaxcloud/core-x/oauth";
+
+const oauth = new CoreXOAuthClient({
+  baseUrl: "https://api.example.com",
+  clientId: "PUBLIC_CLIENT_ID",
+  redirectUri: "https://app.example.com/oauth/callback",
+  scopes: ["profile", "email"]
+});
+
+// Start sign-in from a user action.
+await oauth.authorize();
+
+// Run on the registered callback page.
+const { user } = await oauth.handleCallback();
+console.log(user.sub, user.email);</code></pre>
+                            <p class="mt-3 text-xs leading-5 text-slate-400">Browser tokens remain in memory. The SDK keeps only short-lived state and the PKCE verifier in sessionStorage during the redirect. Token and userinfo endpoints allow CORS; restrict production origins with COREX_OAUTH_ALLOWED_ORIGINS when your deployment has a fixed set.</p>
+                        </article>
+                        <article class="glass-panel border-core-border rounded-xl border p-5">
+                            <h2 class="mb-2 font-semibold text-white">Confidential server app</h2>
+                            <p class="mb-3 text-xs leading-5 text-slate-300">Keep client_secret in server environment variables. Store state and codeVerifier in the user's server-side session, then exchange the code on the server.</p>
+                            <pre class="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-xs leading-6 text-slate-200"><code>import { createCoreXOAuthServerClient } from "@almaxcloud/core-x/oauth/server";
+
+const oauth = createCoreXOAuthServerClient({
+  baseUrl: process.env.COREX_OAUTH_BASE_URL,
+  clientId: process.env.COREX_OAUTH_CLIENT_ID,
+  clientSecret: process.env.COREX_OAUTH_CLIENT_SECRET,
+  redirectUri: process.env.COREX_OAUTH_REDIRECT_URI
+});
+
+const pending = oauth.createAuthorizationRequest();
+session.corexOAuth = pending;
+response.redirect(pending.authorizationUrl);
+
+// In the callback route, compare state and use the saved verifier.
+const tokens = await oauth.exchangeCode({
+  code: query.code,
+  state: query.state,
+  expectedState: session.corexOAuth.state,
+  codeVerifier: session.corexOAuth.codeVerifier
+});
+delete session.corexOAuth;
+const account = await oauth.getUserInfo(tokens.access_token);</code></pre>
+                        </article>
+                    </div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5">
+                        <h2 class="mb-3 font-semibold text-white">Scopes and webhooks</h2>
+                        <ul class="space-y-2 text-xs leading-5 text-slate-300">
+                            <li><code class="text-core-cyan">profile</code> returns a pairwise opaque sub, name, preferred_username, and picture.</li>
+                            <li><code class="text-core-cyan">email</code> returns email and email_verified.</li>
+                            <li><code class="text-core-cyan">phone</code> returns phone_number.</li>
+                        </ul>
+                        <p class="mt-3 text-xs leading-5 text-slate-300">The user.authorized webhook is queued after a successful authorization-code exchange. It contains a stable pairwise subject, client ID, granted scopes, delivery ID, and timestamp; access tokens and passwords are never included. Delivery uses HTTPS, rejects private/reserved DNS results, pins the resolved address, disables redirects, and retries transient failures. Keep an API queue worker running to deliver webhooks.</p>
+                        <pre class="mt-3 overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-xs leading-6 text-slate-200"><code>// Verify against the exact raw request body.
+const expected = createHmac("sha256", webhookSecret)
+  .update(timestamp + "." + rawBody)
+  .digest("hex");
+const received = Buffer.from(signature.replace(/^sha256=/, ""), "hex");
+const expectedBytes = Buffer.from(expected, "hex");
+const timestampSeconds = Number(timestamp);
+const fresh = Number.isFinite(timestampSeconds)
+  && Math.abs(Date.now() / 1000 - timestampSeconds) &lt;= 300;
+const valid = fresh && received.length === expectedBytes.length
+  && timingSafeEqual(received, expectedBytes);</code></pre>
+                        <p class="mt-3 text-xs leading-5 text-slate-400">Reject stale timestamps and duplicate delivery IDs in your webhook handler. The webhook secret is shown only when it is created or rotated.</p>
+                    </div>
+                    <div class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-2 font-semibold text-white">Prepare an API environment</h2><p class="text-xs leading-5 text-slate-300">Apply the new Passport and OAuth application migrations to the API database, then run <code class="text-core-cyan">php artisan passport:keys</code> once per environment. Keep the private key persistent and private across deployments. Configure COREX_OAUTH_ALLOWED_ORIGINS for the trusted browser origins before production.</p><pre class="mt-3 overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-xs text-slate-200"><code>php artisan migrate
+php artisan passport:keys</code></pre></div>
+                    <div class="border-core-border flex justify-between border-t pt-6"><button class="text-xs text-slate-400 hover:text-white" @click="navigateTo('auth')">Previous: Authentication</button><button class="text-core-cyan text-xs font-semibold hover:underline" @click="navigateTo('windows-api')">Next: API reference</button></div>
+                </section>
                 <section class="animate-fadeIn space-y-8" x-show="activeDocId === 'windows-api'">
                     <div class="border-core-border border-b pb-6"><span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Laravel API · v1</span><h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Confirmed API endpoints</h1><p class="text-sm leading-6 text-slate-400">Paths below are relative to <code class="text-core-cyan">/api/v1</code>. User-session routes require Sanctum bearer auth. OS app services additionally check Core X source, app installation and consent, workspace access, and license where specified.</p></div>
                     <div class="glass-panel border-core-border overflow-hidden rounded-xl border"><div class="border-core-border border-b bg-slate-950 px-4 py-3"><h2 class="font-semibold text-white">Public boot and account</h2></div><div class="overflow-x-auto"><table class="w-full min-w-[650px] text-left text-xs"><thead class="border-core-border border-b font-mono text-slate-400"><tr><th class="p-3">Method</th><th class="p-3">Path</th><th class="p-3">Purpose</th></tr></thead><tbody class="divide-core-border divide-y text-slate-300"><tr><td class="p-3 text-emerald-400">POST</td><td class="p-3 font-mono text-core-cyan">/app/boot/{xnamespace}</td><td class="p-3">Boot published app; body requires xtoken. 10 requests/minute throttle.</td></tr><tr><td class="p-3 text-emerald-400">POST</td><td class="p-3 font-mono text-core-cyan">/apps/data/{xnamespace}</td><td class="p-3">Read published app profile data.</td></tr><tr><td class="p-3 text-emerald-400">POST</td><td class="p-3 font-mono text-core-cyan">/auth/login</td><td class="p-3">Email/password; XSource must identify a published app. Throttled.</td></tr><tr><td class="p-3 text-emerald-400">POST</td><td class="p-3 font-mono text-core-cyan">/auth/register</td><td class="p-3">Name, email, password; XSource must identify a published app. System app registration is restricted to Core X. Throttled.</td></tr><tr><td class="p-3 text-emerald-400">GET</td><td class="p-3 font-mono text-core-cyan">/geo/all</td><td class="p-3">Country, state, and city data.</td></tr></tbody></table></div></div>
@@ -433,7 +542,7 @@ await app.check_for_x();</code></pre><p class="mt-3 text-xs leading-5 text-slate
                 </section>
 
                 <section class="animate-fadeIn space-y-8" x-show="activeDocId === 'webhooks'">
-                    <div class="border-core-border border-b pb-6"><span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Package reference</span><h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Core X CLI package</h1><p class="text-sm leading-6 text-slate-400">Package @almaxcloud/core-x (v0.1.0) has default export XEngine and named exports Payments, Helpers, Auth, Products, Product, Sales, Staffs, Devices, Procurements, Stock, StockEntry, and api.</p></div>
+                    <div class="border-core-border border-b pb-6"><span class="text-core-cyan font-mono text-xs uppercase tracking-wider">Package reference</span><h1 class="mb-3 mt-1 text-3xl font-extrabold text-white">Core X CLI package</h1><p class="text-sm leading-6 text-slate-400">Package @almaxcloud/core-x (v0.1.2) has default export XEngine, its existing browser services, and OAuth browser and Node server clients under the /oauth and /oauth/server package subpaths.</p></div>
                     <div class="grid gap-4 md:grid-cols-2">
                         <article class="glass-panel border-core-border rounded-xl border p-5"><h2 class="mb-2 font-semibold text-white">Request functions</h2><p class="mb-3 text-xs leading-5 text-slate-300">api() exposes request(), get(), getBlob(), post(), put(), delete(), and authorizationHeaders(). Helpers().api_req_post(path, payload) is a POST convenience method.</p><pre class="overflow-x-auto rounded-lg bg-slate-950 p-3 font-mono text-xs text-slate-200"><code>import { Helpers } from "@almaxcloud/core-x";
 
@@ -492,6 +601,14 @@ await product.save();</code></pre><p class="mt-3 text-xs leading-5 text-slate-40
                             }, {
                                 id: 'auth',
                                 title: 'Authentication & X-Engine'
+                            }]
+                        },
+                        {
+                            name: 'Identity and OAuth',
+                            items: [{
+                                id: 'oauth',
+                                title: 'Continue with Core-X',
+                                badge: 'OAuth'
                             }]
                         },
                         {

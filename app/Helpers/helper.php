@@ -4,19 +4,32 @@
  * Helper functions file for the application.
  * This file contains various utility functions used throughout the application.
  *
- * @package    ALmax
- * @subpackage Helpers
  * @file       helper.php
+ *
  * @author     ALmax Development Team
+ *
  * @version    1.0.1
+ *
  * @copyright  Copyright (c) 2024
  */
 
+use App\helpers\RequestTracker;
+use App\Models\Blog;
 use App\Models\Client;
 use App\Models\Domain;
+use App\Models\FileShare;
+use App\Models\JournalEntry;
 use App\Models\PosCart;
+use App\Models\Product;
+use App\Models\ProductVariant;
+use App\Models\Project;
+use App\Models\Stock;
+use App\Models\StockEntry;
+use App\Models\Ticket;
+use App\Models\Todo;
 use App\Models\User;
 use App\Models\Wallet;
+use App\Models\WalletAsset;
 use Flutterwave\Controller\PaymentController;
 use Flutterwave\EventHandlers\ModalEventHandler as PaymentHandler;
 use Flutterwave\Flutterwave;
@@ -32,15 +45,15 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\IpUtils;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
-
-if (!function_exists('get_the_right_db')) {
+if (! function_exists('get_the_right_db')) {
     function get_the_right_db(string $name)
     {
         if ($name === 'sqlite' && Auth::class) {
 
             try {
-                //code...
+                // code...
                 if (url('/') == null) {
                     return database_path('databaset.sqlite');
                 } elseif (url('/') == 'http//127.0.0.1') {
@@ -50,19 +63,18 @@ if (!function_exists('get_the_right_db')) {
                 } elseif (url('/') == 'http//127.0.0.2') {
                     return database_path('database_test_4.sqlite');
                 } else {
-                    return  database_path('cli_db.sqlite');
+                    return database_path('cli_db.sqlite');
                 } // env('DB_DATABASE', database_path('database.sqlite'))
 
-            } catch (\Throwable $th) {
-                return  database_path('cli_db.sqlite');
-                //throw $th;
+            } catch (Throwable $th) {
+                return database_path('cli_db.sqlite');
+                // throw $th;
             }
         } else {
-            return  database_path('cli_db.sqlite');
+            return database_path('cli_db.sqlite');
         }
     }
 }
-
 
 /**
  * Example label resolver (customize for your models)
@@ -72,115 +84,127 @@ function resolve_label(string $type, string $hex): ?string
     try {
         switch ($type) {
             case 'product':
-                $p                                  = \App\Models\Product::where('id', get_id($hex, $type))->select('id', 'name')->first();
+                $p = Product::where('id', get_id($hex, $type))->select('id', 'name')->first();
+
                 return $p?->name;
                 break;
             case 'user':
-                $u                                  = \App\Models\User::where('id', get_id($hex, $type))->select('id', 'name')->first();
+                $u = User::where('id', get_id($hex, $type))->select('id', 'name')->first();
+
                 return $u?->name;
                 break;
             case 'blog':
-                $b                                  = \App\Models\Blog::where('id', get_id($hex, $type))->select('id', 'title')->first();
+                $b = Blog::where('id', get_id($hex, $type))->select('id', 'title')->first();
+
                 return $b?->title;
                 break;
             case 'client':
-                $c                                  = Client::where('id', get_id($hex, $type))->select('id', 'name')->first();
+                $c = Client::where('id', get_id($hex, $type))->select('id', 'name')->first();
+
                 return $c?->name;
                 break;
             case 'ticket':
-                $b                                  = \App\Models\Ticket::where('id', get_id($hex, $type))->select('id', 'title')->first();
+                $b = Ticket::where('id', get_id($hex, $type))->select('id', 'title')->first();
+
                 return $b?->qr_code;
                 break;
             case 'journal_entry':
-                $b                                  = \App\Models\JournalEntry::where('id', get_id($hex, $type))->select('id', 'label')->first();
-                return  '“' . Str::limit($b?->label, 15) . '”';
+                $b = JournalEntry::where('id', get_id($hex, $type))->select('id', 'label')->first();
+
+                return '“'.Str::limit($b?->label, 15).'”';
                 break;
             case 'stock':
-                $s                                  = \App\Models\Stock::where('id', get_id($hex, $type))->select('id', 'title', 'invoice_number', 'label')->first();
-                return  '“' . $s->invoice_number . Str::limit($s?->title ?? $s?->label, 15) . '”';
+                $s = Stock::where('id', get_id($hex, $type))->select('id', 'title', 'invoice_number', 'label')->first();
+
+                return '“'.$s->invoice_number.Str::limit($s?->title ?? $s?->label, 15).'”';
                 break;
             case 'stock_entry':
 
-                $s = \App\Models\StockEntry::with('product:id,name')
+                $s = StockEntry::with('product:id,name')
                     ->where('id', get_id($hex, $type))
                     // ->select('id', 'product_id', 'note')
                     ->first();
 
-                return '“Stock Entry: ' .
+                return '“Stock Entry: '.
                     Str::limit(
-                        ($s?->product?->name ?? 'Unknown Product') .
-                            ($s?->note ? (' (' . $s->note . ')') : ''),
+                        ($s?->product?->name ?? 'Unknown Product').
+                            ($s?->note ? (' ('.$s->note.')') : ''),
                         15
-                    ) .
+                    ).
                     '”';
 
                 break;
 
             case 'file_share':
-                $f = \App\Models\FileShare::where('id', get_id($hex, $type))->select('id', 'name')->first();
-                return '“' . Str::limit($f?->item->name, 15) . '”';
+                $f = FileShare::where('id', get_id($hex, $type))->select('id', 'name')->first();
+
+                return '“'.Str::limit($f?->item->name, 15).'”';
                 break;
             case 'project':
-                $p                                  = \App\Models\Project::where('id', get_id($hex, $type))->select('id', 'title')->first();
+                $p = Project::where('id', get_id($hex, $type))->select('id', 'title')->first();
+
                 return $p?->title;
                 break;
             case 'product_variant':
-                $product_variant                    = \App\Models\ProductVariant::where('id', get_id($hex, $type))->select('id', 'label')->first();
-                return $product_variant->label . '*';
+                $product_variant = ProductVariant::where('id', get_id($hex, $type))->select('id', 'label')->first();
+
+                return $product_variant->label.'*';
                 break;
             case 'task':
-                $t                                  = \App\Models\Todo::where('id', get_id($hex, $type))->select('id', 'title')->first();
+                $t = Todo::where('id', get_id($hex, $type))->select('id', 'title')->first();
+
                 return $t?->title;
                 break;
             case 'pos_cart':
                 $p = PosCart::where('id', get_id($hex, $type))->select('id', 'items', 'customer_name')->with('user')->first();
-                return _app('purchase of ') . (count($p->items)) . ' by ' .  $p->customer_name ?? 'wall-in customer' . ' ' . _app('from') . ' ' . $p->user->name;
+
+                return _app('purchase of ').(count($p->items)).' by '.$p->customer_name ?? 'wall-in customer'.' '._app('from').' '.$p->user->name;
                 break;
             default:
                 return null;
                 break;
         }
-    } catch (\Exception $e) {
-        Log::error('@helper.php resolve_label(' . $type . ' ' . $hex . ')', [$e->getMessage()]);
+    } catch (Exception $e) {
+        Log::error('@helper.php resolve_label('.$type.' '.$hex.')', [$e->getMessage()]);
+
         return null;
     }
 }
 
-
-if (!function_exists('_get_host')) {
+if (! function_exists('_get_host')) {
     /**
      * Resolve the host/domain name from a given URL.
      *
-     * @param string|null $url The URL to extract the domain from|the current host.
-     * use \App\Models\Domain where name == host 
-     * find the host \App\Models\Client
+     * @param  string|null  $url  The URL to extract the domain from|the current host.
+     *                            use \App\Models\Domain where name == host
+     *                            find the host \App\Models\Client
      * @return array|null clinet [name, uuid, domain] | default [env.app_name, 1, env.app_url]
      */
     function _get_host(?string $url = null): ?array
     {
         // Parse the URL to get the host
-        // Remove 'www.' prefix if present 
+        // Remove 'www.' prefix if present
         // Validate the domain format (basic validation)
         // $host = parse_url($url ?? request()->getHost(), PHP_URL_HOST);
 
         $host = request()->getHost(); // parse_url(request()->getHost(), PHP_URL_HOST);
-        if (!$host) {
+        if (! $host) {
             return [
-                'name'                      => env('APP_NAME', 'ALmax'),
-                'uuid'                      => make_uuid(1, 'client'),
-                'domain'                    => env('APP_URL', 'https://almaxcloud.com'),
-                'allow_node'                => env('ALLOW_NODE', false),
-                'allow_guest'               => env('ALLOW_GUEST', true),
-                'save_as_gateway'           => env('SAVE_AS_GATEWAY', false),
-                'tagline'                   => Client::find(1)->tagline ?? env('TAGLINE', ''),
-                'overview'                  => Client::find(1)->overview ?? env('OVERVIEW', ''),
-                'mission'                   => Client::find(1)->mission ?? env('MISSION', ''),
-                'vision'                    => Client::find(1)->vision ?? env('VISION', ''),
-                'description'               => Client::find(1)->description ?? env('DESCRIPTION', ''),
-                'telephone'                 => Client::find(1)->telephone ?? env('TELEPHONE', '+234 81 6663 6567'),
-                'email'                     => Client::find(1)->email ?? env('EMAIL', 'abituho7s@mozmail.com'),
-                'welcome_page'              => 'guest',
-                'ANDROID_SHA256'            => Client::find(1)->ANDROID_SHA256 ?? config('services.COREX_SHA256')
+                'name' => env('APP_NAME', 'ALmax'),
+                'uuid' => make_uuid(1, 'client'),
+                'domain' => env('APP_URL', 'https://almaxcloud.com'),
+                'allow_node' => env('ALLOW_NODE', false),
+                'allow_guest' => env('ALLOW_GUEST', true),
+                'save_as_gateway' => env('SAVE_AS_GATEWAY', false),
+                'tagline' => Client::find(1)->tagline ?? env('TAGLINE', ''),
+                'overview' => Client::find(1)->overview ?? env('OVERVIEW', ''),
+                'mission' => Client::find(1)->mission ?? env('MISSION', ''),
+                'vision' => Client::find(1)->vision ?? env('VISION', ''),
+                'description' => Client::find(1)->description ?? env('DESCRIPTION', ''),
+                'telephone' => Client::find(1)->telephone ?? env('TELEPHONE', '+234 81 6663 6567'),
+                'email' => Client::find(1)->email ?? env('EMAIL', 'abituho7s@mozmail.com'),
+                'welcome_page' => 'guest',
+                'ANDROID_SHA256' => Client::find(1)->ANDROID_SHA256 ?? config('services.COREX_SHA256'),
             ];
         }
 
@@ -205,86 +229,87 @@ if (!function_exists('_get_host')) {
         // }
 
         // Attempt to find the domain in the database
-        $domain = \App\Models\Domain::where('name', $host)->first();
+        $domain = Domain::where('name', $host)->first();
         if ($domain && $domain?->client) {
             // Domain found, return client information
             return [
-                'name'                      => $domain->client->name,
-                'uuid'                      => make_uuid($domain->client->id, 'client'),
-                'domain'                    => $domain->name,
-                'allow_node'                => $domain->allow_almax_nodes ?? false,
-                'allow_guest'               => $domain->allow_guest ?? true,
-                'save_as_gateway'           => $domain->client->save_as_gateway ?? false,
-                'tagline'                   => $domain->client->tagline,
-                'overview'                  => $domain->client->overview,
-                'mission'                   => $domain->client->mission,
-                'vision'                    => $domain->client->vision,
-                'description'               => $domain->client->description,
-                'telephone'                 => $domain->client->telephone,
-                'email'                     => $domain->client->email,
-                'welcome_page'              => $domain->welcome_page,
-                'ANDROID_SHA256'            => $domain->client->ANDROID_SHA256 ?? config('services.COREX_SHA256')
+                'name' => $domain->client->name,
+                'uuid' => make_uuid($domain->client->id, 'client'),
+                'domain' => $domain->name,
+                'allow_node' => $domain->allow_almax_nodes ?? false,
+                'allow_guest' => $domain->allow_guest ?? true,
+                'save_as_gateway' => $domain->client->save_as_gateway ?? false,
+                'tagline' => $domain->client->tagline,
+                'overview' => $domain->client->overview,
+                'mission' => $domain->client->mission,
+                'vision' => $domain->client->vision,
+                'description' => $domain->client->description,
+                'telephone' => $domain->client->telephone,
+                'email' => $domain->client->email,
+                'welcome_page' => $domain->welcome_page,
+                'ANDROID_SHA256' => $domain->client->ANDROID_SHA256 ?? config('services.COREX_SHA256'),
             ];
         }
 
         // Domain not found, return default values
         return [
-            'name'                          => env('APP_NAME'),
-            'uuid'                          => make_uuid(1, 'client'),
-            'domain'                        => env('APP_URL'),
-            'allow_node'                    => env('ALLOW_NODE', false),
-            'allow_guest'                   => env('ALLOW_GUEST', true),
-            'save_as_gateway'               => env('SAVE_AS_GATEWAY', false),
-            'tagline'                       => Client::find(1)->tagline ?? env('TAGLINE', ''),
-            'overview'                      => Client::find(1)->overview ?? env('OVERVIEW', ''),
-            'mission'                       => Client::find(1)->mission ?? env('MISSION', ''),
-            'vision'                        => Client::find(1)->vision ?? env('VISION', ''),
-            'description'                   => Client::find(1)->description ?? env('DESCRIPTION', ''),
-            'telephone'                     => Client::find(1)->telephone ?? env('TELEPHONE', '+234 81 6663 6567'),
-            'email'                         => Client::find(1)->email ?? env('EMAIL', 'abituho7s@mozmail.com'),
-            'welcome_page'                  => 'guest',
-            'ANDROID_SHA256'                => Client::find(1)->ANDROID_SHA256 ?? config('services.COREX_SHA256')
+            'name' => env('APP_NAME'),
+            'uuid' => make_uuid(1, 'client'),
+            'domain' => env('APP_URL'),
+            'allow_node' => env('ALLOW_NODE', false),
+            'allow_guest' => env('ALLOW_GUEST', true),
+            'save_as_gateway' => env('SAVE_AS_GATEWAY', false),
+            'tagline' => Client::find(1)->tagline ?? env('TAGLINE', ''),
+            'overview' => Client::find(1)->overview ?? env('OVERVIEW', ''),
+            'mission' => Client::find(1)->mission ?? env('MISSION', ''),
+            'vision' => Client::find(1)->vision ?? env('VISION', ''),
+            'description' => Client::find(1)->description ?? env('DESCRIPTION', ''),
+            'telephone' => Client::find(1)->telephone ?? env('TELEPHONE', '+234 81 6663 6567'),
+            'email' => Client::find(1)->email ?? env('EMAIL', 'abituho7s@mozmail.com'),
+            'welcome_page' => 'guest',
+            'ANDROID_SHA256' => Client::find(1)->ANDROID_SHA256 ?? config('services.COREX_SHA256'),
         ];
     }
 }
 
 // Retrieves the list of permissions available to the authenticated user based on their roles.
-if (!function_exists('user_access')) {
+if (! function_exists('user_access')) {
     /**
      * Get all permission labels available to the authenticated user via their roles.
      *
      * @return array List of permission labels.
      */
-    function user_access(?string $user_id = null)
+    function user_access(User|int|string|null $user_id = null): array
     {
-        $user = User::find($user_id);
-        if (!$user) {
+        $user = $user_id instanceof User ? $user_id : User::find($user_id);
+        if (! $user) {
             return ['guest'];
         }
-        $permissions                        = [];
-        $permissions[]                      = 'auth_guest';
+        $permissions = [];
+        $permissions[] = 'auth_guest';
 
         if ($user->is_admin()) {
-            $permissions[]                      = 'business_access';
-            $permissions[]                      = 'products_access';
-            $permissions[]                      = 'procurement_access';
-            $permissions[]                      = 'finance_access';
-            $permissions[]                      = 'stocks_management';
-            $permissions[]                      = 'product_management';
+            $permissions[] = 'business_access';
+            $permissions[] = 'products_access';
+            $permissions[] = 'procurement_access';
+            $permissions[] = 'finance_access';
+            $permissions[] = 'stocks_management';
+            $permissions[] = 'product_management';
         }
 
         foreach ($user->roles ?? [] as $role) {
-            $role_permissions               = $role->permissions;
+            $role_permissions = $role->permissions;
             foreach ($role_permissions as $permission) {
-                $permissions[]              = $permission->label;
+                $permissions[] = $permission->label;
             }
         }
+
         return $permissions;
     }
 }
 
 // Retrieves the list of permissions available to the authenticated user based on their roles.
-if (!function_exists('get_client_namespace')) {
+if (! function_exists('get_client_namespace')) {
     /**
      * Get all permission labels available to the authenticated user via their roles.
      *
@@ -296,15 +321,16 @@ if (!function_exists('get_client_namespace')) {
             return false;
         }
         $d = Domain::where('name_space', $name)->first();
-        if (!$d) {
+        if (! $d) {
             return false;
         }
+
         return $d->client;
     }
 }
 
 // Retrieves the list of features (permissions) available to the authenticated user's client.
-if (!function_exists('client_access')) {
+if (! function_exists('client_access')) {
     /**
      * Get all feature labels available to the authenticated user's client.
      *
@@ -313,7 +339,7 @@ if (!function_exists('client_access')) {
     function client_access(): array
     {
         $client = Auth::user()->client;
-        if (!$client) {
+        if (! $client) {
             return [];
         }
         $client_features = ['x-hub', 'edge', 'explorer', 'store', 'x_guard'];
@@ -323,17 +349,18 @@ if (!function_exists('client_access')) {
                 $client_features[] = $feature->label;
             }
         }
+
         return $client_features;
     }
 }
 
 // Checks if a given access/permission exists in the provided permissions array.
-if (!function_exists('check_if')) {
+if (! function_exists('check_if')) {
     /**
      * Check if a specific access/permission exists in the permissions array.
      *
-     * @param array $permissions List of permissions or features.
-     * @param string $access The permission or feature label to check.
+     * @param  array  $permissions  List of permissions or features.
+     * @param  string  $access  The permission or feature label to check.
      * @return bool True if found, false otherwise.
      */
     function check_if(array $permissions, string $access): bool
@@ -346,40 +373,42 @@ if (!function_exists('check_if')) {
                 return true;
             }
         }
+
         return false;
     }
 }
 
 // Checks if the authenticated user has access to a specific permission or feature.
-if (!function_exists('can_access')) {
+if (! function_exists('can_access')) {
     /**
      * Determine if the authenticated user has access to a specific permission.
      *
-     * @param string $access The permission or feature label to check.
+     * @param  string  $access  The permission or feature label to check.
      * @return bool True if the user has access, false otherwise.
      */
     function can_access(string $access): bool
     {
         // Allow if the user is the owner of the client (super admin)
-        if (Auth::user()->id === 1  || Auth::user()->is_admin()) {
+        if (Auth::user()->id === 1 || Auth::user()->is_admin()) {
             return true;
         }
         if ($access == 'systemd') {
-            if (!(Auth::user()->id === 1)) {
+            if (! (Auth::user()->id === 1)) {
                 return false;
             }
         }
+
         // Otherwise, check if the user has the specified access
         return check_if(user_access(), $access);
     }
 }
 
 // Checks if the authenticated client has access to a specific feature or permission.
-if (!function_exists('can_use')) {
+if (! function_exists('can_use')) {
     /**
      * Determine if the authenticated client has access to a specific feature.
      *
-     * @param string $access The feature or permission label to check.
+     * @param  string  $access  The feature or permission label to check.
      * @return bool True if the client has access, false otherwise.
      */
     function can_use(string $access): bool
@@ -390,18 +419,19 @@ if (!function_exists('can_use')) {
                 return true;
             }
         }
-        if (!Auth::check()) {
+        if (! Auth::check()) {
             return false;
         }
+
         // Check if the client has the specified access
         return check_if(client_access(), $access);
     }
 }
-if (!function_exists('send_otp')) {
+if (! function_exists('send_otp')) {
 
     function send_otp(User $user)
     {
-        if (!$user || !$user->email) {
+        if (! $user || ! $user->email) {
             return false;
         }
 
@@ -414,7 +444,7 @@ if (!function_exists('send_otp')) {
         }
 
         // Reuse an existing valid OTP.
-        if (!Cache::has($key)) {
+        if (! Cache::has($key)) {
             $otp = (string) random_int(100000, 999999);
 
             Cache::put(
@@ -445,9 +475,10 @@ if (!function_exists('send_otp')) {
             'Your Core-X Verification Code'
         );
 
-        if (!$sent) {
+        if (! $sent) {
             Cache::forget($key);
             Cache::forget($cooldown);
+
             return false;
         }
 
@@ -455,14 +486,13 @@ if (!function_exists('send_otp')) {
     }
 }
 
-if (!function_exists('email')) {
+if (! function_exists('email')) {
     /**
      * Send a quick email to one or many recipients.
      *
-     * @param array|string $emails
-     * @param string $content HTML or plain content
-     * @param string|null $subject
-     * @return bool
+     * @param  array|string  $emails
+     * @param  string  $content  HTML or plain content
+     * @param  string|null  $subject
      */
     function email($emails, $content, $subject = 'ALmax Notification'): bool
     {
@@ -488,21 +518,22 @@ if (!function_exists('email')) {
 
                 $message->html($html, 'text/html');
             });
+
             return true;
-        } catch (\Throwable $th) {
+        } catch (Throwable $th) {
             return false;
         }
     }
 }
 
-if (!function_exists('_app')) {
+if (! function_exists('_app')) {
     /**
      * Retrieve a translation for a given key based on the user's language preference.
      *
-     * @param string|null $key The translation key to look up.
+     * @param  string|null  $key  The translation key to look up.
      * @return string The translated text or the formatted key if not found.
      */
-    function _app(string|null $key): string
+    function _app(?string $key): string
     {
         if ($key === null || $key === '') {
             return '';
@@ -514,13 +545,13 @@ if (!function_exists('_app')) {
         $language = Auth::user()->language ?? 'English';
 
         // Cache key based on language
-        $cacheKey = 'translations_' . $language;
+        $cacheKey = 'translations_'.$language;
 
         // Check if translations are cached
         $translations = cache()->get($cacheKey);
 
         // If not cached, load the language file and cache it
-        if (!$translations) {
+        if (! $translations) {
             // Define the path to language files
             $languageFilePath = app_path("Helpers/Languages/{$language}.php");
 
@@ -535,18 +566,18 @@ if (!function_exists('_app')) {
 
         // Check if the normalized key exists in the translations (case-insensitive)
         if (array_key_exists($normalizedKey, $translations)) {
-            return   $translations[$normalizedKey];
+            return $translations[$normalizedKey];
         }
 
         // Fall back to English if the translation is missing in the current language
         $translations = cache()->get('translations_English');
-        if (!$translations) {
+        if (! $translations) {
             $translations = require app_path('Helpers/Languages/English.php');
             cache()->put('translations_English', $translations, 24 * 60); // Cache English translations
         }
 
         // Return the translation for the key in English (fall back)
-        return ($translations[$normalizedKey]  ?? formatKey($key)); // Format the key if not found in English
+        return $translations[$normalizedKey] ?? formatKey($key); // Format the key if not found in English
     }
 
     /**
@@ -561,13 +592,11 @@ if (!function_exists('_app')) {
     }
 }
 
-
-if (!function_exists('generate_wallet_address')) {
+if (! function_exists('generate_wallet_address')) {
     /**
      * Generate a unique 20-character wallet address that starts with "0x" and includes the user ID.
      *
-     * @param int $number
-     * @return string
+     * @param  int  $number
      */
     function generate_wallet_address(string|int $number): string
     {
@@ -578,97 +607,95 @@ if (!function_exists('generate_wallet_address')) {
         $remaining_length = 32 - strlen($n_string); // 2 for "0x"
 
         // Generate a random string to fill the remaining length
-        $r_string = \Illuminate\Support\Str::random($remaining_length);
+        $r_string = Str::random($remaining_length);
 
         // Construct the wallet address
-        $address = '0xFF' . $n_string . $r_string;
+        $address = '0xFF'.$n_string.$r_string;
 
-        //Avoid Duplicate
+        // Avoid Duplicate
         if (Wallet::where('address', $address)->exists()) {
             return generate_wallet_address($number);
         }
+
         return $address;
     }
 }
 
-if (!function_exists('validate_wallet_address')) {
+if (! function_exists('validate_wallet_address')) {
     /**
      * Validate $address if it exists in \App\Models\Wallet or WalletAsset.
-     * @param string $address
+     *
      * @return array [
-     *      'status'            => bool,
-     *      'wallet_id'         => nullable,
-     *      'wallet_asset_id'   => nullable,
-     *      'message'           => string
-     *      'model'             => Wallet|WalletAsset|null
-     * ]
+     *               'status'            => bool,
+     *               'wallet_id'         => nullable,
+     *               'wallet_asset_id'   => nullable,
+     *               'message'           => string
+     *               'model'             => Wallet|WalletAsset|null
+     *               ]
      */
     function validate_wallet_address(string $address): array
     {
-        $wallet = \App\Models\Wallet::where('address', $address)->first();
+        $wallet = Wallet::where('address', $address)->first();
         if ($wallet) {
             return [
-                'status'                    => true,
-                'wallet_id'                 => $wallet->id,
-                'wallet_asset_id'           => $wallet->asset_id ?? null,
-                'message'                   => 'Wallet address found in Wallet.',
-                'model'                     => 'wallet',
+                'status' => true,
+                'wallet_id' => $wallet->id,
+                'wallet_asset_id' => $wallet->asset_id ?? null,
+                'message' => 'Wallet address found in Wallet.',
+                'model' => 'wallet',
             ];
         }
 
         $wallet_asset = null;
         if (class_exists('\App\Models\WalletAsset')) {
-            $wallet_asset = \App\Models\WalletAsset::where('address', $address)->first();
+            $wallet_asset = WalletAsset::where('address', $address)->first();
         }
 
         if ($wallet_asset) {
             return [
-                'status'                    => true,
-                'wallet_id'                 => $wallet_asset->id ?? null,
-                'wallet_asset_id'           => $wallet_asset->asset_id ?? null,
-                'message'                   => 'Wallet address found in Wallet Asset.',
-                'model'                     => 'wallet_asset',
+                'status' => true,
+                'wallet_id' => $wallet_asset->id ?? null,
+                'wallet_asset_id' => $wallet_asset->asset_id ?? null,
+                'message' => 'Wallet address found in Wallet Asset.',
+                'model' => 'wallet_asset',
             ];
         }
 
         return [
-            'status'                        => false,
-            'wallet_id'                     => null,
-            'wallet_asset_id'               => null,
-            'message'                       => 'Wallet address not found.',
-            'model'                         => null,
+            'status' => false,
+            'wallet_id' => null,
+            'wallet_asset_id' => null,
+            'message' => 'Wallet address not found.',
+            'model' => null,
         ];
     }
 }
 
-if (!function_exists('generate_tx_ref')) {
+if (! function_exists('generate_tx_ref')) {
     /**
      * Generate a unique transaction reference.
-     *
-     * @return string
      */
     function generate_tx_ref(): string
     {
         // Generate a random 16-character string
-        $randomString = \Illuminate\Support\Str::random(12);
+        $randomString = Str::random(12);
 
         // Get the current timestamp
         $timestamp = time();
 
         // Combine the random string and timestamp
-        return 'trx-' . strtoupper($randomString) . '_' . $timestamp;
+        return 'trx-'.strtoupper($randomString).'_'.$timestamp;
     }
 }
 
-
-if (!function_exists('get_banks')) {
+if (! function_exists('get_banks')) {
     /**
      * Fetches a list of banks for the specified country using the Flutterwave API.
-     * 
-     * @param string $country The country code (e.g., 'NG' for Nigeria, 'US' for United States).
+     *
+     * @param  string  $country  The country code (e.g., 'NG' for Nigeria, 'US' for United States).
      * @return array|null The list of banks or null if the request fails.
      */
-    function get_banks(string $country = 'NG'): array|null
+    function get_banks(string $country = 'NG'): ?array
     {
         $apiKey = env('SECRET_KEY');
         $url = "https://api.flutterwave.com/v3/banks/{$country}";
@@ -679,8 +706,8 @@ if (!function_exists('get_banks')) {
             curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
             curl_setopt($ch, CURLOPT_HTTPHEADER, [
                 "Authorization: Bearer {$apiKey}",
-                "Content-Type: application/json",
-                "Accept: application/json"
+                'Content-Type: application/json',
+                'Accept: application/json',
             ]);
 
             $response = curl_exec($ch);
@@ -690,6 +717,7 @@ if (!function_exists('get_banks')) {
             // Check for successful response
             if ($httpCode === 200 && $response) {
                 $data = json_decode($response, true);
+
                 // Sort the array by the 'name' key
                 // usort($data, function ($a, $b) {
                 //     return strcmp($a['name'], $b['name']);
@@ -701,28 +729,29 @@ if (!function_exists('get_banks')) {
                     'http_code' => $httpCode,
                     'response' => $response,
                 ]);
+
                 return [];
             }
-        } catch (\Exception $e) {
+        } catch (Exception $e) {
             Log::error('Exception in fetching banks from Flutterwave', [
                 'country' => $country,
                 'error' => $e->getMessage(),
             ]);
+
             return [];
         }
     }
 }
 
-if (!function_exists('get_account_name')) {
+if (! function_exists('get_account_name')) {
     /**
      * Resolve the account name using Flutterwave API.
      *
-     * @param string $account_number The account number to resolve.
-     * @param string $account_bank The bank code associated with the account.
-     * 
+     * @param  string  $account_number  The account number to resolve.
+     * @param  string  $account_bank  The bank code associated with the account.
      * @return array|null Returns the resolved account details or null if an error occurs.
      */
-    function resolve_account_name(string $account_number, string $account_bank): array|null
+    function resolve_account_name(string $account_number, string $account_bank): ?array
     {
         // Validate inputs
         if (empty($account_number) || empty($account_bank)) {
@@ -730,6 +759,7 @@ if (!function_exists('get_account_name')) {
                 'account_number' => $account_number,
                 'account_bank' => $account_bank,
             ]);
+
             return [];
         }
 
@@ -737,7 +767,7 @@ if (!function_exists('get_account_name')) {
             $url = 'https://api.flutterwave.com/v3/accounts/resolve';
 
             $response = Http::withHeaders([
-                'Authorization' => 'Bearer ' . env('SECRET_KEY'),
+                'Authorization' => 'Bearer '.env('SECRET_KEY'),
                 'Content-Type' => 'application/json',
                 'Accept' => 'application/json',
             ])->post($url, [
@@ -756,6 +786,7 @@ if (!function_exists('get_account_name')) {
                     Log::error('Flutterwave API returned an error', [
                         'response' => $data,
                     ]);
+
                     return [];
                 }
             } else {
@@ -764,31 +795,32 @@ if (!function_exists('get_account_name')) {
                     'status_code' => $response->status(),
                     'body' => $response->body(),
                 ]);
+
                 return [];
             }
-        } catch (\Exception $e) {
+        } catch (Exception $e) {
             // Catch and log any unexpected errors
             Log::error('Exception occurred in resolve_account_name', [
                 'error' => $e->getMessage(),
             ]);
+
             return [];
         }
     }
 }
 
-if (!function_exists('createTransfer')) {
+if (! function_exists('createTransfer')) {
     /**
      * Flutterwave Transfer Helper Function
-     * 
+     *
      * Creates a bank transfer using Flutterwave API
-     * 
-     * @param string $bankCode The bank code (e.g., "044" for Access Bank)
-     * @param string $accountNumber The recipient's account number
-     * @param float $amount The amount to transfer
-     * @param string $reference Unique reference for the transaction
-     * 
+     *
+     * @param  string  $bankCode  The bank code (e.g., "044" for Access Bank)
+     * @param  string  $accountNumber  The recipient's account number
+     * @param  float  $amount  The amount to transfer
+     * @param  string  $reference  Unique reference for the transaction
      * @return array API response containing transfer details
-     * 
+     *
      * @throws Exception If cURL request fails or API returns error
      */
     function createTransfer(string $bankCode, string $accountNumber, float $amount, string $reference): array
@@ -818,7 +850,7 @@ if (!function_exists('createTransfer')) {
             'currency' => 'NGN', // Default currency, adjust as needed
             'reference' => $reference,
             'callback_url' => null, // Optional: Add your webhook URL if needed
-            'debit_currency' => 'NGN' // Optional: Currency to debit from
+            'debit_currency' => 'NGN', // Optional: Currency to debit from
         ];
 
         // Initialize cURL session
@@ -826,7 +858,7 @@ if (!function_exists('createTransfer')) {
 
         // Set cURL options
         curl_setopt_array($ch, [
-            CURLOPT_URL => $baseUrl . '/transfers',
+            CURLOPT_URL => $baseUrl.'/transfers',
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_ENCODING => '',
             CURLOPT_MAXREDIRS => 10,
@@ -835,7 +867,7 @@ if (!function_exists('createTransfer')) {
             CURLOPT_CUSTOMREQUEST => 'POST',
             CURLOPT_POSTFIELDS => json_encode($payload),
             CURLOPT_HTTPHEADER => [
-                'Authorization: Bearer ' . $secretKey,
+                'Authorization: Bearer '.$secretKey,
                 'Content-Type: application/json',
             ],
         ]);
@@ -850,7 +882,7 @@ if (!function_exists('createTransfer')) {
 
         // Check for cURL errors
         if ($curlError) {
-            throw new Exception('cURL Error: ' . $curlError);
+            throw new Exception('cURL Error: '.$curlError);
         }
 
         // Decode the JSON response
@@ -864,7 +896,7 @@ if (!function_exists('createTransfer')) {
         // Check for API errors
         if ($httpCode !== 200 || $responseData['status'] !== 'success') {
             $errorMessage = $responseData['message'] ?? 'Unknown API error';
-            throw new Exception('Flutterwave API Error: ' . $errorMessage);
+            throw new Exception('Flutterwave API Error: '.$errorMessage);
         }
 
         // Return successful response
@@ -874,12 +906,12 @@ if (!function_exists('createTransfer')) {
             'message' => $responseData['message'],
             'data' => $responseData['data'] ?? null,
             'transfer_id' => $responseData['data']['id'] ?? null,
-            'reference' => $reference
+            'reference' => $reference,
         ];
     }
 }
 
-if (!function_exists('verifyTransfer')) {
+if (! function_exists('verifyTransfer')) {
     /**
      * Flutterwave Helper Functions
      * Collection of helper functions for Flutterwave API operations
@@ -887,10 +919,10 @@ if (!function_exists('verifyTransfer')) {
 
     /**
      * Verify a transfer using transfer ID or reference
-     * 
-     * @param string $transferId The transfer ID or reference to verify
+     *
+     * @param  string  $transferId  The transfer ID or reference to verify
      * @return array API response containing transfer details
-     * 
+     *
      * @throws Exception If cURL request fails or API returns error
      */
     function verifyTransfer(string $transferId): array
@@ -909,7 +941,7 @@ if (!function_exists('verifyTransfer')) {
         $ch = curl_init();
 
         curl_setopt_array($ch, [
-            CURLOPT_URL => $baseUrl . '/transfers/' . $transferId,
+            CURLOPT_URL => $baseUrl.'/transfers/'.$transferId,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_ENCODING => '',
             CURLOPT_MAXREDIRS => 10,
@@ -917,7 +949,7 @@ if (!function_exists('verifyTransfer')) {
             CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
             CURLOPT_CUSTOMREQUEST => 'GET',
             CURLOPT_HTTPHEADER => [
-                'Authorization: Bearer ' . $secretKey,
+                'Authorization: Bearer '.$secretKey,
                 'Content-Type: application/json',
             ],
         ]);
@@ -929,7 +961,7 @@ if (!function_exists('verifyTransfer')) {
         curl_close($ch);
 
         if ($curlError) {
-            throw new Exception('cURL Error: ' . $curlError);
+            throw new Exception('cURL Error: '.$curlError);
         }
 
         $responseData = json_decode($response, true);
@@ -940,7 +972,7 @@ if (!function_exists('verifyTransfer')) {
 
         if ($httpCode !== 200) {
             $errorMessage = $responseData['message'] ?? 'Unknown API error';
-            throw new Exception('Flutterwave API Error: ' . $errorMessage);
+            throw new Exception('Flutterwave API Error: '.$errorMessage);
         }
 
         return [
@@ -949,17 +981,17 @@ if (!function_exists('verifyTransfer')) {
             'message' => $responseData['message'],
             'data' => $responseData['data'] ?? null,
             'transfer_status' => $responseData['data']['status'] ?? null,
-            'full_response' => $responseData
+            'full_response' => $responseData,
         ];
     }
 }
 
 /**
  * Get all transfers with optional filtering
- * 
- * @param array $filters Optional filters (page, status, etc.)
+ *
+ * @param  array  $filters  Optional filters (page, status, etc.)
  * @return array List of transfers
- * 
+ *
  * @throws Exception If cURL request fails or API returns error
  */
 function getTransfers(array $filters = []): array
@@ -977,14 +1009,14 @@ function getTransfers(array $filters = []): array
 
     // Build query string from filters
     $queryString = '';
-    if (!empty($filters)) {
-        $queryString = '?' . http_build_query($filters);
+    if (! empty($filters)) {
+        $queryString = '?'.http_build_query($filters);
     }
 
     $ch = curl_init();
 
     curl_setopt_array($ch, [
-        CURLOPT_URL => $baseUrl . '/transfers' . $queryString,
+        CURLOPT_URL => $baseUrl.'/transfers'.$queryString,
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_ENCODING => '',
         CURLOPT_MAXREDIRS => 10,
@@ -992,7 +1024,7 @@ function getTransfers(array $filters = []): array
         CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
         CURLOPT_CUSTOMREQUEST => 'GET',
         CURLOPT_HTTPHEADER => [
-            'Authorization: Bearer ' . $secretKey,
+            'Authorization: Bearer '.$secretKey,
             'Content-Type: application/json',
         ],
     ]);
@@ -1004,7 +1036,7 @@ function getTransfers(array $filters = []): array
     curl_close($ch);
 
     if ($curlError) {
-        throw new Exception('cURL Error: ' . $curlError);
+        throw new Exception('cURL Error: '.$curlError);
     }
 
     $responseData = json_decode($response, true);
@@ -1015,7 +1047,7 @@ function getTransfers(array $filters = []): array
 
     if ($httpCode !== 200) {
         $errorMessage = $responseData['message'] ?? 'Unknown API error';
-        throw new Exception('Flutterwave API Error: ' . $errorMessage);
+        throw new Exception('Flutterwave API Error: '.$errorMessage);
     }
 
     return [
@@ -1023,17 +1055,17 @@ function getTransfers(array $filters = []): array
         'status' => $responseData['status'],
         'message' => $responseData['message'],
         'data' => $responseData['data'] ?? [],
-        'meta' => $responseData['meta'] ?? null
+        'meta' => $responseData['meta'] ?? null,
     ];
 }
 
 /**
  * Get transfer fee for a specific amount
- * 
- * @param float $amount The amount to check fee for
- * @param string $currency Currency code (default: NGN)
+ *
+ * @param  float  $amount  The amount to check fee for
+ * @param  string  $currency  Currency code (default: NGN)
  * @return array Fee information
- * 
+ *
  * @throws Exception If cURL request fails or API returns error
  */
 function getTransferFee(float $amount, string $currency = 'NGN'): array
@@ -1052,7 +1084,7 @@ function getTransferFee(float $amount, string $currency = 'NGN'): array
     $ch = curl_init();
 
     curl_setopt_array($ch, [
-        CURLOPT_URL => $baseUrl . '/transfers/fee?amount=' . $amount . '&currency=' . $currency,
+        CURLOPT_URL => $baseUrl.'/transfers/fee?amount='.$amount.'&currency='.$currency,
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_ENCODING => '',
         CURLOPT_MAXREDIRS => 10,
@@ -1060,7 +1092,7 @@ function getTransferFee(float $amount, string $currency = 'NGN'): array
         CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
         CURLOPT_CUSTOMREQUEST => 'GET',
         CURLOPT_HTTPHEADER => [
-            'Authorization: Bearer ' . $secretKey,
+            'Authorization: Bearer '.$secretKey,
             'Content-Type: application/json',
         ],
     ]);
@@ -1072,7 +1104,7 @@ function getTransferFee(float $amount, string $currency = 'NGN'): array
     curl_close($ch);
 
     if ($curlError) {
-        throw new Exception('cURL Error: ' . $curlError);
+        throw new Exception('cURL Error: '.$curlError);
     }
 
     $responseData = json_decode($response, true);
@@ -1083,7 +1115,7 @@ function getTransferFee(float $amount, string $currency = 'NGN'): array
 
     if ($httpCode !== 200) {
         $errorMessage = $responseData['message'] ?? 'Unknown API error';
-        throw new Exception('Flutterwave API Error: ' . $errorMessage);
+        throw new Exception('Flutterwave API Error: '.$errorMessage);
     }
 
     return [
@@ -1092,16 +1124,16 @@ function getTransferFee(float $amount, string $currency = 'NGN'): array
         'message' => $responseData['message'],
         'fee' => $responseData['data']['fee'] ?? 0,
         'currency' => $responseData['data']['currency'] ?? $currency,
-        'full_response' => $responseData
+        'full_response' => $responseData,
     ];
 }
 
 /**
  * Get account balance
- * 
- * @param string $currency Currency code (optional)
+ *
+ * @param  string  $currency  Currency code (optional)
  * @return array Balance information
- * 
+ *
  * @throws Exception If cURL request fails or API returns error
  */
 function getBalance(string $currency = ''): array
@@ -1117,9 +1149,9 @@ function getBalance(string $currency = ''): array
         ? 'https://api.flutterwave.com/v3'
         : 'https://api.flutterwave.com/v3';
 
-    $url = $baseUrl . '/balances';
-    if (!empty($currency)) {
-        $url .= '/' . $currency;
+    $url = $baseUrl.'/balances';
+    if (! empty($currency)) {
+        $url .= '/'.$currency;
     }
 
     $ch = curl_init();
@@ -1133,8 +1165,8 @@ function getBalance(string $currency = ''): array
         CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
         CURLOPT_CUSTOMREQUEST => 'GET',
         CURLOPT_HTTPHEADER => [
-            'Authorization: Bearer ' . $secretKey,
-            'Content-Type: ' . 'application/json',
+            'Authorization: Bearer '.$secretKey,
+            'Content-Type: '.'application/json',
         ],
     ]);
 
@@ -1145,7 +1177,7 @@ function getBalance(string $currency = ''): array
     curl_close($ch);
 
     if ($curlError) {
-        throw new Exception('cURL Error: ' . $curlError);
+        throw new Exception('cURL Error: '.$curlError);
     }
 
     $responseData = json_decode($response, true);
@@ -1156,7 +1188,7 @@ function getBalance(string $currency = ''): array
 
     if ($httpCode !== 200) {
         $errorMessage = $responseData['message'] ?? 'Unknown API error';
-        throw new Exception('Flutterwave API Error: ' . $errorMessage);
+        throw new Exception('Flutterwave API Error: '.$errorMessage);
     }
 
     return [
@@ -1165,17 +1197,17 @@ function getBalance(string $currency = ''): array
         'message' => $responseData['message'],
         'balance' => $responseData['data']['available_balance'] ?? 0,
         'currency' => $responseData['data']['currency'] ?? 'NGN',
-        'full_response' => $responseData
+        'full_response' => $responseData,
     ];
 }
 
 /**
  * Verify bank account details before transfer
- * 
- * @param string $accountNumber Account number to verify
- * @param string $bankCode Bank code
+ *
+ * @param  string  $accountNumber  Account number to verify
+ * @param  string  $bankCode  Bank code
  * @return array Account verification details
- * 
+ *
  * @throws Exception If cURL request fails or API returns error
  */
 function verifyBankAccount(string $accountNumber, string $bankCode): array
@@ -1193,13 +1225,13 @@ function verifyBankAccount(string $accountNumber, string $bankCode): array
 
     $payload = [
         'account_number' => $accountNumber,
-        'account_bank' => $bankCode
+        'account_bank' => $bankCode,
     ];
 
     $ch = curl_init();
 
     curl_setopt_array($ch, [
-        CURLOPT_URL => $baseUrl . '/accounts/resolve',
+        CURLOPT_URL => $baseUrl.'/accounts/resolve',
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_ENCODING => '',
         CURLOPT_MAXREDIRS => 10,
@@ -1208,8 +1240,8 @@ function verifyBankAccount(string $accountNumber, string $bankCode): array
         CURLOPT_CUSTOMREQUEST => 'POST',
         CURLOPT_POSTFIELDS => json_encode($payload),
         CURLOPT_HTTPHEADER => [
-            'Authorization: Bearer ' . $secretKey,
-            'Content-Type: ' . 'application/json',
+            'Authorization: Bearer '.$secretKey,
+            'Content-Type: '.'application/json',
         ],
     ]);
 
@@ -1220,7 +1252,7 @@ function verifyBankAccount(string $accountNumber, string $bankCode): array
     curl_close($ch);
 
     if ($curlError) {
-        throw new Exception('cURL Error: ' . $curlError);
+        throw new Exception('cURL Error: '.$curlError);
     }
 
     $responseData = json_decode($response, true);
@@ -1231,7 +1263,7 @@ function verifyBankAccount(string $accountNumber, string $bankCode): array
 
     if ($httpCode !== 200) {
         $errorMessage = $responseData['message'] ?? 'Unknown API error';
-        throw new Exception('Flutterwave API Error: ' . $errorMessage);
+        throw new Exception('Flutterwave API Error: '.$errorMessage);
     }
 
     return [
@@ -1240,16 +1272,16 @@ function verifyBankAccount(string $accountNumber, string $bankCode): array
         'message' => $responseData['message'],
         'account_name' => $responseData['data']['account_name'] ?? null,
         'account_number' => $responseData['data']['account_number'] ?? null,
-        'full_response' => $responseData
+        'full_response' => $responseData,
     ];
 }
 
 /**
  * Get list of supported banks
- * 
- * @param string $country Country code (default: NG)
+ *
+ * @param  string  $country  Country code (default: NG)
  * @return array List of supported banks
- * 
+ *
  * @throws Exception If cURL request fails or API returns error
  */
 function getBanks(string $country = 'NG'): array
@@ -1268,7 +1300,7 @@ function getBanks(string $country = 'NG'): array
     $ch = curl_init();
 
     curl_setopt_array($ch, [
-        CURLOPT_URL => $baseUrl . '/banks/' . $country,
+        CURLOPT_URL => $baseUrl.'/banks/'.$country,
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_ENCODING => '',
         CURLOPT_MAXREDIRS => 10,
@@ -1276,8 +1308,8 @@ function getBanks(string $country = 'NG'): array
         CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
         CURLOPT_CUSTOMREQUEST => 'GET',
         CURLOPT_HTTPHEADER => [
-            'Authorization: Bearer ' . $secretKey,
-            'Content-Type: ' . 'application/json',
+            'Authorization: Bearer '.$secretKey,
+            'Content-Type: '.'application/json',
         ],
     ]);
 
@@ -1288,7 +1320,7 @@ function getBanks(string $country = 'NG'): array
     curl_close($ch);
 
     if ($curlError) {
-        throw new Exception('cURL Error: ' . $curlError);
+        throw new Exception('cURL Error: '.$curlError);
     }
 
     $responseData = json_decode($response, true);
@@ -1299,7 +1331,7 @@ function getBanks(string $country = 'NG'): array
 
     if ($httpCode !== 200) {
         $errorMessage = $responseData['message'] ?? 'Unknown API error';
-        throw new Exception('Flutterwave API Error: ' . $errorMessage);
+        throw new Exception('Flutterwave API Error: '.$errorMessage);
     }
 
     return [
@@ -1307,16 +1339,16 @@ function getBanks(string $country = 'NG'): array
         'status' => $responseData['status'],
         'message' => $responseData['message'],
         'banks' => $responseData['data'] ?? [],
-        'full_response' => $responseData
+        'full_response' => $responseData,
     ];
 }
 
 /**
  * Retry a failed transfer
- * 
- * @param string $transferId The transfer ID to retry
+ *
+ * @param  string  $transferId  The transfer ID to retry
  * @return array API response
- * 
+ *
  * @throws Exception If cURL request fails or API returns error
  */
 function retryTransfer(string $transferId): array
@@ -1335,7 +1367,7 @@ function retryTransfer(string $transferId): array
     $ch = curl_init();
 
     curl_setopt_array($ch, [
-        CURLOPT_URL => $baseUrl . '/transfers/' . $transferId . '/retries',
+        CURLOPT_URL => $baseUrl.'/transfers/'.$transferId.'/retries',
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_ENCODING => '',
         CURLOPT_MAXREDIRS => 10,
@@ -1343,8 +1375,8 @@ function retryTransfer(string $transferId): array
         CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
         CURLOPT_CUSTOMREQUEST => 'POST',
         CURLOPT_HTTPHEADER => [
-            'Authorization: Bearer ' . $secretKey,
-            'Content-Type: ' . 'application/json',
+            'Authorization: Bearer '.$secretKey,
+            'Content-Type: '.'application/json',
         ],
     ]);
 
@@ -1355,7 +1387,7 @@ function retryTransfer(string $transferId): array
     curl_close($ch);
 
     if ($curlError) {
-        throw new Exception('cURL Error: ' . $curlError);
+        throw new Exception('cURL Error: '.$curlError);
     }
 
     $responseData = json_decode($response, true);
@@ -1366,7 +1398,7 @@ function retryTransfer(string $transferId): array
 
     if ($httpCode !== 200) {
         $errorMessage = $responseData['message'] ?? 'Unknown API error';
-        throw new Exception('Flutterwave API Error: ' . $errorMessage);
+        throw new Exception('Flutterwave API Error: '.$errorMessage);
     }
 
     return [
@@ -1374,30 +1406,32 @@ function retryTransfer(string $transferId): array
         'status' => $responseData['status'],
         'message' => $responseData['message'],
         'data' => $responseData['data'] ?? null,
-        'full_response' => $responseData
+        'full_response' => $responseData,
     ];
 }
 
 /**
  * Encrypts  values using a key from the environment variables.
  */
-if (!function_exists('write')) {
+if (! function_exists('write')) {
     /**
      * Encrypts the given value.
      *
-     * @param mixed $value The value to be encrypted.
+     * @param  mixed  $value  The value to be encrypted.
      * @return string The encrypted string.
      */
     function write(mixed $value): string
     {
         $key = config('services.READ_AND_WRITE');
-        if (!$key) {
+        if (! $key) {
             Log::error('Encryption key not set in .env');
-            return "There is Error on our end";
-            die;
+
+            return 'There is Error on our end';
+            exit;
         }
 
         $keyHash = hash('sha256', $key);
+
         return Crypt::encrypt($value, $keyHash);
         // $key = config('services.READ_AND_WRITE');
 
@@ -1411,23 +1445,25 @@ if (!function_exists('write')) {
 /**
  * Decrypts values using a key from the environment variables.
  */
-if (!function_exists('read')) {
+if (! function_exists('read')) {
     /**
      * Decrypts the given encrypted value.
      *
-     * @param string $value The encrypted string.
+     * @param  string  $value  The encrypted string.
      * @return mixed The decrypted value.
      */
     function read(string $value): mixed
     {
         $key = config('services.READ_AND_WRITE');
-        if (!$key) {
+        if (! $key) {
             Log::error('Decryption key not set in .env');
-            return "There is Error on our end";
-            die;
+
+            return 'There is Error on our end';
+            exit;
         }
 
         $keyHash = hash('sha256', $key);
+
         return Crypt::decrypt($value, $keyHash);
         // $key = config('services.READ_AND_WRITE');
 
@@ -1443,21 +1479,20 @@ if (!function_exists('read')) {
     }
 }
 
-if (!function_exists('varify_payment')) {
-
+if (! function_exists('varify_payment')) {
 
     /**
      * Verify a payment transaction using its reference.
      *
-     * @param string $tx_ref Transaction reference to verify.
+     * @param  string  $tx_ref  Transaction reference to verify.
      * @return object Decoded JSON response from the payment verification API.
      *
-     * @throws \Symfony\Component\HttpKernel\Exception\HttpException For validation and processing errors.
+     * @throws HttpException For validation and processing errors.
      */
     function varify_payment($tx_ref): mixed
     {
         // Validate transaction reference input
-        if (empty($tx_ref) || !is_string($tx_ref)) {
+        if (empty($tx_ref) || ! is_string($tx_ref)) {
             Log::error('Transaction reference (tx_ref) is missing, empty, or invalid.');
             abort(400, 'Invalid or missing transaction reference.');
         }
@@ -1501,6 +1536,7 @@ if (!function_exists('varify_payment')) {
                 curl_close($ch);
                 $attempt++;
                 sleep($retryDelay); // Wait before retrying
+
                 continue; // Retry the request
             }
 
@@ -1524,10 +1560,10 @@ if (!function_exists('varify_payment')) {
         }
 
         // Check for successful verification status
-        if (!isset($decodedResponse->status) || $decodedResponse->status !== 'success') {
+        if (! isset($decodedResponse->status) || $decodedResponse->status !== 'success') {
             $errorMessage = $decodedResponse->message ?? 'Unknown error during payment verification.';
             Log::error("Payment verification failed for tx_ref ($tx_ref): $errorMessage");
-            abort(500, 'Payment verification unsuccessful: ' . $errorMessage);
+            abort(500, 'Payment verification unsuccessful: '.$errorMessage);
         }
 
         // Log successful verification for auditing
@@ -1559,11 +1595,9 @@ if (!function_exists('varify_payment')) {
 // }
 
 // Returns a constant value used for encoding/decoding IDs in make_uuid/get_id.
-if (!function_exists('almax_constant')) {
+if (! function_exists('almax_constant')) {
     /**
      * Returns a constant integer used for encoding/decoding IDs.
-     *
-     * @return int
      */
     function almax_constant(): int
     {
@@ -1571,34 +1605,33 @@ if (!function_exists('almax_constant')) {
     }
 }
 
-if (!function_exists('model_constant')) {
+if (! function_exists('model_constant')) {
     function model_constant(string $model): int
     {
         return match ($model) {
-            'blog'              => 3,
-            'client'            => 5,
-            'product'           => 7,
-            'product_variant'   => 41,
-            'product_category'  => 3,
-            'user'              => 11,
-            'ticket'            => 13,
-            'journal_entry'     => 17,
-            'file_share'        => 19,
-            'project'           => 23,
-            'task'              => 29,
-            'pos_cart'          => 31,
-            'contract'          => 37,
-            default             => 1,
+            'blog' => 3,
+            'client' => 5,
+            'product' => 7,
+            'product_variant' => 41,
+            'product_category' => 3,
+            'user' => 11,
+            'ticket' => 13,
+            'journal_entry' => 17,
+            'file_share' => 19,
+            'project' => 23,
+            'task' => 29,
+            'pos_cart' => 31,
+            'contract' => 37,
+            default => 1,
         };
     }
 }
 
-
-if (!function_exists('make_uuid')) {
+if (! function_exists('make_uuid')) {
     /**
      * Generates a pseudo-UUID based on the given ID using a quadratic formula and returns its hexadecimal representation.
      *
-     * @param int $id The numeric ID to encode.
+     * @param  int  $id  The numeric ID to encode.
      * @return string The generated UUID as a hexadecimal string.
      */
     function make_uuid(int $id, string $model = 'any'): string
@@ -1607,11 +1640,11 @@ if (!function_exists('make_uuid')) {
     }
 }
 
-if (!function_exists('get_id')) {
+if (! function_exists('get_id')) {
     /**
      * Retrieves the original ID from a given pseudo-UUID.
      *
-     * @param string $uuid The UUID (hexadecimal string) to decode.
+     * @param  string  $uuid  The UUID (hexadecimal string) to decode.
      * @return int The decoded numeric ID.
      */
     function get_id(string $uuid, string $model = 'any'): int
@@ -1622,13 +1655,13 @@ if (!function_exists('get_id')) {
 
             // HARD CHECK: ensure this UUID belongs to this model
             if ($value % $prime !== 0) {
-                throw new Exception("Invalid " . $model != 'any' ? $model : '' . " Hash Tag");
+                throw new Exception('Invalid '.$model != 'any' ? $model : ''.' Hash Tag');
             }
 
             $base = $value / $prime;
 
             return (int) sqrt($base) - almax_constant();
-        } catch (\Throwable $th) {
+        } catch (Throwable $th) {
             // dd($th);
             return 0;
         }
@@ -1636,7 +1669,7 @@ if (!function_exists('get_id')) {
 }
 
 // Returns a Bootstrap-styled loading spinner placeholder as HTML.
-if (!function_exists('loading_placeholder')) {
+if (! function_exists('loading_placeholder')) {
     /**
      * Generate a loading spinner placeholder HTML.
      *
@@ -1654,7 +1687,7 @@ if (!function_exists('loading_placeholder')) {
     }
 }
 
-if (!function_exists('airdrop')) {
+if (! function_exists('airdrop')) {
     /**
      * Perform an airdrop to a wallet address if eligible.
      *
@@ -1662,7 +1695,7 @@ if (!function_exists('airdrop')) {
      * If the target wallet's balance is below the airdrop threshold, it credits the wallet
      * and debits the base wallet, recording the transaction history for both.
      *
-     * @param string $address The wallet address to airdrop to.
+     * @param  string  $address  The wallet address to airdrop to.
      * @return bool True if airdrop processed or wallet exists, false otherwise.
      */
     function airdrop($address)
@@ -1675,51 +1708,53 @@ if (!function_exists('airdrop')) {
 
             if ($base_wallet->balance > (0.3 * 1000000)) {
 
-                $transferAmount                         = 0.005;
+                $transferAmount = 0.005;
 
                 // Check if the wallet's balance is below the airdrop threshold
                 if ($wallet->balance < $transferAmount) {
                     DB::transaction(function () use ($wallet, $base_wallet, $transferAmount) {
 
-                        $wallet->balance                += $transferAmount;
-                        $base_wallet->balance           -= $transferAmount;
+                        $wallet->balance += $transferAmount;
+                        $base_wallet->balance -= $transferAmount;
 
                         $wallet->save();
                         $base_wallet->save();
 
                         $wallet->history()->create(
                             [
-                                'amount'                    => $transferAmount,
-                                'tx_ref'                    => generate_tx_ref(),
-                                'status'                    => 'completed',
-                                'type'                      => 'credit',
-                                'description'               => "Airdrop",
-                                'currency'                  => 'FADA',
+                                'amount' => $transferAmount,
+                                'tx_ref' => generate_tx_ref(),
+                                'status' => 'completed',
+                                'type' => 'credit',
+                                'description' => 'Airdrop',
+                                'currency' => 'FADA',
                             ]
                         );
 
                         $base_wallet->history()->create(
                             [
-                                'amount'                    => $transferAmount,
-                                'tx_ref'                    => generate_tx_ref(),
-                                'status'                    => 'completed',
-                                'type'                      => 'debit',
-                                'description'               => "Airdrop",
-                                'currency'                  => 'FADA',
+                                'amount' => $transferAmount,
+                                'tx_ref' => generate_tx_ref(),
+                                'status' => 'completed',
+                                'type' => 'debit',
+                                'description' => 'Airdrop',
+                                'currency' => 'FADA',
                             ]
                         );
                     });
                 }
             }
+
             return true;
         } else {
-            Log::error('Wallet not found for address: ' . $address);
+            Log::error('Wallet not found for address: '.$address);
         }
+
         return false;
     }
 }
 
-if (!function_exists('ip_in_range')) {
+if (! function_exists('ip_in_range')) {
 
     function ip_in_range($ip, $ranges)
     {
@@ -1728,7 +1763,9 @@ if (!function_exists('ip_in_range')) {
 
             // CIDR format: 192.168.1.0/24
             if (Str::contains($range, '/')) {
-                if (IpUtils::checkIp($ip, $range)) return true;
+                if (IpUtils::checkIp($ip, $range)) {
+                    return true;
+                }
             }
 
             // Range format: 192.168.1.100-192.168.1.200
@@ -1748,7 +1785,7 @@ if (!function_exists('ip_in_range')) {
         return false;
     }
 }
-if (!function_exists('last_seen')) {
+if (! function_exists('last_seen')) {
     function last_seen($data = null)
     {
 
@@ -1757,14 +1794,14 @@ if (!function_exists('last_seen')) {
             $data = ['data' => $data];
         }
 
-        \App\helpers\RequestTracker::track($data ?? []);
+        RequestTracker::track($data ?? []);
 
         if (auth()->check()) {
             auth()->user()->update(['last_seen_at' => now()]);
         }
     }
 }
-if (!function_exists('valid_ip')) {
+if (! function_exists('valid_ip')) {
 
     function valid_ip($ip)
     {
@@ -1777,28 +1814,29 @@ if (!function_exists('valid_ip')) {
             '127.0.0.1',
             // 'localhost',
         ];
+
         return ip_in_range($ip, $allowedRanges);
     }
 }
 
-if (!function_exists('make_valid_email')) {
+if (! function_exists('make_valid_email')) {
     function make_valid_email($value, $domain = 'carbon.app')
     {
-        $main_domain =  strtolower(str_replace(['/', ' '], '-', $domain));
+        $main_domain = strtolower(str_replace(['/', ' '], '-', $domain));
         // Sanitize value: remove special characters and spaces
         $sanitized = preg_replace('/[^a-zA-Z0-9]/', '', strtolower($value));
 
         // Ensure the domain does not start with a number
         if (preg_match('/^[0-9]/', $domain)) {
-            $domain = 'carbon.app' . $domain;
+            $domain = 'carbon.app'.$domain;
         }
 
         // Ensure the local part (username) doesn't start with a number
         if (preg_match('/^[0-9]/', $sanitized)) {
-            $sanitized = preg_replace('/[^a-zA-Z0-9]/', '', strtolower($domain)) . $sanitized;
+            $sanitized = preg_replace('/[^a-zA-Z0-9]/', '', strtolower($domain)).$sanitized;
         }
 
         // Return final email
-        return $sanitized . '@' . $main_domain;
+        return $sanitized.'@'.$main_domain;
     }
 }

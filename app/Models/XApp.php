@@ -23,12 +23,18 @@ class XApp extends Model
         'icon_path',
         'is_system',
         'requires_consent',
+        'install_price_minor',
         'status',
+    ];
+
+    protected $attributes = [
+        'install_price_minor' => 0,
     ];
 
     protected $casts = [
         'is_system' => 'boolean',
         'requires_consent' => 'boolean',
+        'install_price_minor' => 'integer',
     ];
 
     protected static function boot()

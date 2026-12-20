@@ -16,6 +16,11 @@ class XUserInstallation extends Model
         'is_active',
         'installed_at',
         'uninstalled_at',
+        'purchase_amount_minor',
+        'purchase_transaction_id',
+        'purchase_ledger_transaction_id',
+        'purchased_at',
+        'is_grandfathered',
     ];
 
     protected $casts = [
@@ -23,6 +28,11 @@ class XUserInstallation extends Model
         'consented_at' => 'datetime',
         'installed_at' => 'datetime',
         'uninstalled_at' => 'datetime',
+        'purchase_amount_minor' => 'integer',
+        'purchase_transaction_id' => 'integer',
+        'purchase_ledger_transaction_id' => 'integer',
+        'purchased_at' => 'datetime',
+        'is_grandfathered' => 'boolean',
     ];
 
     public function user(): BelongsTo
@@ -40,10 +50,20 @@ class XUserInstallation extends Model
         return $this->belongsTo(XAppPolicy::class, 'agreed_policy_id');
     }
 
+    public function purchaseTransaction(): BelongsTo
+    {
+        return $this->belongsTo(Transaction::class, 'purchase_transaction_id');
+    }
+
+    public function purchaseLedgerTransaction(): BelongsTo
+    {
+        return $this->belongsTo(WalletLedgerTransaction::class, 'purchase_ledger_transaction_id');
+    }
+
     /**
      * Record a user's consent for an app policy.
      */
-    public function recordConsent(XAppPolicy $policy, string $ipAddress = null): void
+    public function recordConsent(XAppPolicy $policy, ?string $ipAddress = null): void
     {
         $this->update([
             'agreed_policy_id' => $policy->id,

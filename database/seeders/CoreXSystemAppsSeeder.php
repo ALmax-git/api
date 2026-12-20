@@ -46,6 +46,7 @@ class CoreXSystemAppsSeeder extends Seeder
                     'description' => $definition['description'],
                     'is_system' => true,
                     'requires_consent' => true,
+                    'install_price_minor' => $definition['install_price_minor'],
                     'status' => 'published',
                 ]);
                 $app->save();
@@ -56,7 +57,7 @@ class CoreXSystemAppsSeeder extends Seeder
     }
 
     /**
-     * @return array<string, array{title: string, description: string}>
+     * @return array<string, array{title: string, description: string, install_price_minor: int}>
      */
     private function systemApps(): array
     {
@@ -64,66 +65,82 @@ class CoreXSystemAppsSeeder extends Seeder
             'com.almaxcloud.corex' => [
                 'title' => 'Core X',
                 'description' => 'Core X provides the browser desktop, session, account, app installation, and workspace setup services.',
+                'install_price_minor' => 0,
             ],
             'com.almaxcloud.files' => [
                 'title' => 'Files',
                 'description' => 'Store and organize files in your Core X account. Files can be uploaded, downloaded, moved, copied, renamed, and deleted.',
+                'install_price_minor' => 0,
             ],
             'com.almaxcloud.browser' => [
                 'title' => 'Browser',
                 'description' => 'Open websites in the Core X desktop browser. Websites may receive information you choose to submit to them.',
+                'install_price_minor' => 0,
             ],
             'com.almaxcloud.terminal' => [
                 'title' => 'Terminal',
                 'description' => 'Use Core X commands to manage browser session processes, services, network settings, and supported account services.',
+                'install_price_minor' => 150_000,
             ],
             'com.almaxcloud.notes' => [
                 'title' => 'Notes',
                 'description' => 'Create and edit text documents stored in your Core X file space.',
+                'install_price_minor' => 0,
             ],
             'com.almaxcloud.calendar' => [
                 'title' => 'Calendar',
                 'description' => 'View and manage calendar events associated with your Core X account and workspace.',
+                'install_price_minor' => 0,
             ],
             'com.almaxcloud.photos' => [
                 'title' => 'Photos',
                 'description' => 'Browse image files available in your Core X file space.',
+                'install_price_minor' => 0,
+            ],
+            'com.almaxcloud.realtor' => [
+                'title' => 'Realtor',
+                'description' => 'A starter workspace app for real estate workflows. This initial version is an empty template and does not process real estate or customer data.',
+                'install_price_minor' => 0,
             ],
             'com.almaxcloud.music' => [
                 'title' => 'Music',
                 'description' => 'Browse and play audio files available in your Core X file space.',
+                'install_price_minor' => 0,
             ],
             'com.almaxcloud.monitor' => [
                 'title' => 'Monitor',
                 'description' => 'Inspect the browser operating system session, running applications, and Core X service states.',
+                'install_price_minor' => 0,
             ],
             'com.almaxcloud.xconnect' => [
                 'title' => 'X-Connect',
                 'description' => 'Send direct and channel messages, make calls, and share availability with people using your selected Core X network mode.',
+                'install_price_minor' => 75_000,
             ],
             'com.almaxcloud.settings' => [
                 'title' => 'Settings',
                 'description' => 'Manage Core X desktop preferences, account settings, and workspace configuration.',
+                'install_price_minor' => 0,
             ],
             'com.almaxcloud.xstore' => [
                 'title' => 'XStore',
                 'description' => 'Manage products, variants, media, stock, procurement, expenditure, and business inventory analytics for your workspace.',
+                'install_price_minor' => 0,
             ],
             'com.almaxcloud.xdev' => [
                 'title' => 'XDev',
                 'description' => 'Manage a developer profile, register app drafts, and publish app-specific user consent and privacy policies.',
-            ],
-            'com.almaxcloud.wallet' => [
-                'title' => 'Wallet',
-                'description' => 'Manage your Core X wallet, fund and transfer NGN, review transaction history, and claim eligible FADA airdrops. FADA valuation is unset and FADA transfers are unavailable pending review.',
+                'install_price_minor' => 50_000,
             ],
             'com.almaxcloud.weather' => [
                 'title' => 'Weather',
                 'description' => 'View weather information from the browser session weather provider.',
+                'install_price_minor' => 0,
             ],
             'com.almaxcloud.trash' => [
                 'title' => 'Trash',
                 'description' => 'Review and restore files removed from your Core X file space, or permanently delete them.',
+                'install_price_minor' => 0,
             ],
         ];
     }

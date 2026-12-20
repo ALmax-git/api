@@ -13,6 +13,7 @@ class WalletGuardService
         'wallet.transfer',
         'wallet.funding',
         'wallet.airdrop.claim',
+        'wallet.app_install',
     ];
 
     private const TOKEN_LIFETIME_SECONDS = 120;

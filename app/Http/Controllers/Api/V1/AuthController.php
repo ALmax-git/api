@@ -112,7 +112,6 @@ class AuthController extends Controller
         }
         // return tap($user, function (User $user) {
         $this->createTeam($user);
-        // });
         $abilities = user_access();
 
         $token = $user->createToken($xapp->tagline ?? $xapp->name, $abilities);
@@ -603,7 +602,7 @@ class AuthController extends Controller
         if (! $xapp || $xapp->status !== 'published') {
             return response()->json([
                 'success' => false,
-                'message' => 'Invalid namespace.',
+                'message' => 'Invalid namespace...',
                 'data' => ['xnamespace' => $xnamespace],
             ], 419);
         }
@@ -1044,6 +1043,32 @@ class AuthController extends Controller
     }
 
     /**
+     * Load the account, wallet, and permission relationships used by Core X auth responses.
+     */
+    private function loadCoreXUserContext(User $user): bool
+    {
+        $user->loadMissing([
+            'country',
+            'state',
+            'city',
+            'client.owner',
+            'wallet.bank',
+            'wallet.assets.asset',
+            'roles.permissions',
+        ]);
+
+        $isAdmin = $user->is_admin();
+        if ($isAdmin) {
+            $user->loadMissing([
+                'client.wallet.bank',
+                'client.wallet.assets.asset',
+            ]);
+        }
+
+        return $isAdmin;
+    }
+
+    /**
      * Authenticate user & issue a device-bound API token.
      */
     public function login(Request $request): JsonResponse
@@ -1064,7 +1089,15 @@ class AuthController extends Controller
                 ], 419);
             }
 
-            $user = User::where('email', $request->email)->first();
+            $user = User::with([
+                'country',
+                'state',
+                'city',
+                'client.owner',
+                'wallet.bank',
+                'wallet.assets.asset',
+                'roles.permissions',
+            ])->where('email', $request->email)->first();
 
             $passwordHash = $user?->password ?? $user?->pin ?? null;
             $isValidPassword = $user
@@ -1078,7 +1111,8 @@ class AuthController extends Controller
                 ]);
             }
 
-            $abilities = user_access($user->id);
+            $isAdmin = $this->loadCoreXUserContext($user);
+            $abilities = user_access($user);
             $token = $user->createToken($xapp->tagline ?? $xapp->name, $abilities);
 
             return response()->json([
@@ -1108,12 +1142,12 @@ class AuthController extends Controller
                         'preferences' => $user->preferences,
                         'timezone' => $user->timezone,
                         'trust_score' => $user->trust_score ?? 0,
-                        'user_access' => user_access($user->id),
+                        'user_access' => $abilities,
                         'has_pin' => $user->pin ? true : false,
                         'client' => [
                             'name' => $user->client->name,
                         ],
-                        'store' => ! $user->is_admin() ? null : [
+                        'store' => ! $isAdmin ? null : [
                             'name' => $user->client->name,
                             'wallet' => [
                                 'uuid' => make_uuid($user->client->wallet?->id, 'wallet'),
@@ -1212,9 +1246,7 @@ class AuthController extends Controller
             ], 200);
         } catch (Exception $e) {
             Log::error('Validation failed during login', [
-                'errors' => $e ?? [],
                 'message' => $e->getMessage(),
-                'payload' => $request->all(),
             ]);
             throw ValidationException::withMessages([
                 'error' => ['Invalid credentials provided for Core-X authentication..'],
@@ -1273,6 +1305,8 @@ class AuthController extends Controller
     public function me(Request $request): JsonResponse
     {
         $user = $request->user();
+        $isAdmin = $this->loadCoreXUserContext($user);
+        $userAccess = user_access($user);
 
         return response()->json([
             'success' => true,
@@ -1301,12 +1335,12 @@ class AuthController extends Controller
                     'preferences' => $user->preferences,
                     'timezone' => $user->timezone,
                     'trust_score' => $user->trust_score ?? 0,
-                    'user_access' => user_access($user->id),
+                    'user_access' => $userAccess,
                     'has_pin' => $user->pin ? true : false,
                     'client' => [
                         'name' => $user->client->name,
                     ],
-                    'store' => ! $user->is_admin() ? null : [
+                    'store' => ! $isAdmin ? null : [
                         'name' => $user->client->name,
                         'wallet' => [
                             'uuid' => make_uuid($user->client->wallet?->id, 'wallet'),

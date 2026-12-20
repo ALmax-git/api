@@ -41,6 +41,11 @@ class SetupController extends Controller
         $client = $clients->first(fn (Client $candidate): bool => (int) $candidate->id === (int) $user->client_id);
         $license = $client ? $this->activeLicense($client) : null;
         $software = Software::query()->whereKey(self::CoreXSoftwareId)->where('status', 'approved')->first();
+        $categories = ClientCategory::query()
+            ->where('status', 'active')
+            ->orderBy('title')
+            ->get(['id', 'title']);
+        $defaultCategoryId = $categories->firstWhere('title', 'Other')?->id;
 
         return response()->json([
             'data' => [
@@ -50,14 +55,8 @@ class SetupController extends Controller
                     'email' => $user->email,
                 ],
                 'clients' => $clients->map(fn (Client $candidate): array => $this->serializeClient($candidate, $user))->values(),
-                'categories' => ClientCategory::query()
-                    ->where('status', 'active')
-                    ->orderBy('title')
-                    ->get(['id', 'title']),
-                'default_category_id' => ClientCategory::query()
-                    ->where('status', 'active')
-                    ->where('title', 'Other')
-                    ->value('id'),
+                'categories' => $categories,
+                'default_category_id' => $defaultCategoryId,
                 'active_client' => $client ? $this->serializeClient($client, $user) : null,
                 'license' => [
                     'required' => $client !== null,
@@ -467,14 +466,14 @@ class SetupController extends Controller
      */
     private function accessibleClients(User $user): Collection
     {
-        $memberClientIds = UserClient::query()
-            ->where('user_id', $user->id)
-            ->whereNull('deleted_at')
-            ->pluck('client_id');
-
         return Client::query()
             ->whereNull('deleted_at')
-            ->where(fn ($query) => $query->whereIn('id', $memberClientIds)->orWhere('user_id', $user->id))
+            ->where(fn ($query) => $query
+                ->where('user_id', $user->id)
+                ->orWhereIn('id', UserClient::query()
+                    ->select('client_id')
+                    ->where('user_id', $user->id)
+                    ->whereNull('deleted_at')))
             ->with('category:id,title')
             ->orderBy('name')
             ->get();

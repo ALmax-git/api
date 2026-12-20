@@ -19,13 +19,16 @@ use App\Models\Sale;
 use App\Models\Stock;
 use App\Models\StockEntry;
 use App\Models\User;
+use App\Models\UserClient;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
@@ -53,6 +56,47 @@ class OsStoreController extends Controller
         return response()->json([
             'success' => true,
             'analytics' => $this->analyticsFor($this->activeClient($request)),
+        ]);
+    }
+
+    public function staff(Request $request): JsonResponse
+    {
+        $client = $this->activeClient($request);
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        $staffIds = UserClient::query()
+            ->where('client_id', $client->id)
+            ->where('is_staff', true)
+            ->select('user_id');
+
+        $staffQuery = User::query()
+            ->whereIn('id', $staffIds)
+            ->select(['id', 'name'])
+            ->orderBy('name');
+        $search = trim((string) ($filters['search'] ?? ''));
+
+        if ($search !== '') {
+            if (str_starts_with($search, '@')) {
+                $staffId = $this->resolveId(substr($search, 1), 'user');
+                $staffQuery->whereKey($staffId ?? 0);
+            } else {
+                $staffQuery->where(function (Builder $query) use ($search): void {
+                    $query->where('name', 'like', '%'.$search.'%')
+                        ->orWhere('username', 'like', '%'.$search.'%');
+                });
+            }
+        }
+
+        $staff = $staffQuery->limit(20)->get()->map(fn (User $user): array => [
+            'uuid' => make_uuid($user->id, 'user'),
+            'name' => $user->name,
+        ])->values();
+
+        return response()->json([
+            'success' => true,
+            'staff' => $staff,
         ]);
     }
 
@@ -548,12 +592,33 @@ class OsStoreController extends Controller
     public function expenditures(Request $request): JsonResponse
     {
         $client = $this->activeClient($request);
+        $filters = $request->validate([
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
+            'search' => ['nullable', 'string', 'max:100'],
+            'staff_uuid' => ['nullable', 'string', 'max:100'],
+            'supplier' => ['nullable', 'string', 'max:100'],
+            'supplier_exact' => ['sometimes', 'boolean'],
+            'group_by' => ['nullable', Rule::in(['day', 'month'])],
+            'page' => ['sometimes', 'integer', 'min:1'],
+        ]);
+        $filters['group_by'] ??= 'month';
+
+        $entries = $this->expenditureEntries($client, $filters);
         $journals = Journal::query()
             ->where('client_id', $client->id)
-            ->whereHas('entries', fn (Builder $query) => $query->where('meta->source', self::ExpenditureSource))
-            ->with(['entries' => fn ($query) => $query->where('meta->source', self::ExpenditureSource), 'user'])
+            ->whereIn('id', (clone $entries)->select('journal_id')->distinct())
+            ->with([
+                'entries' => function (Builder|Relation $query) use ($client, $filters): void {
+                    $query->where('client_id', $client->id)
+                        ->where('type', JournalEntryType::NEGATIVE->value)
+                        ->where('meta->source', self::ExpenditureSource);
+                    $this->applyExpenditureFilters($query, $filters);
+                },
+                'user',
+            ])
             ->latest('date')
-            ->paginate(30);
+            ->paginate(30, ['*'], 'page', (int) ($filters['page'] ?? 1));
 
         return response()->json([
             'success' => true,
@@ -574,6 +639,7 @@ class OsStoreController extends Controller
                 ];
             })->values(),
             'meta' => $this->paginationMeta($journals),
+            'summary' => $this->expenditureSummary($entries, $filters['group_by']),
         ]);
     }
 
@@ -593,6 +659,7 @@ class OsStoreController extends Controller
             'items.*.vendor_name' => ['nullable', 'string', 'max:255'],
             'items.*.supplier_name' => ['nullable', 'string', 'max:255'],
         ]);
+        $data['items'] = $this->normalizeExpenditureStaff($client, $data['items']);
         $user = $request->user();
 
         $journal = DB::transaction(function () use ($client, $user, $data): Journal {
@@ -650,6 +717,241 @@ class OsStoreController extends Controller
         ], Response::HTTP_CREATED);
     }
 
+    /** @param array<string, mixed> $filters */
+    private function expenditureEntries(Client $client, array $filters): Builder
+    {
+        $query = JournalEntry::query()
+            ->where('journal_entries.client_id', $client->id)
+            ->where('journal_entries.type', JournalEntryType::NEGATIVE->value)
+            ->where('journal_entries.meta->source', self::ExpenditureSource);
+
+        $this->applyExpenditureFilters($query, $filters);
+
+        return $query;
+    }
+
+    /** @param array<string, mixed> $filters */
+    private function applyExpenditureFilters(Builder|Relation $query, array $filters): void
+    {
+        if (filled($filters['from'] ?? null)) {
+            $query->whereDate('journal_entries.date', '>=', $filters['from']);
+        }
+
+        if (filled($filters['to'] ?? null)) {
+            $query->whereDate('journal_entries.date', '<=', $filters['to']);
+        }
+
+        if (filled($filters['search'] ?? null)) {
+            $search = trim($filters['search']);
+            $query->where(function (Builder $searchQuery) use ($search): void {
+                $searchQuery->where('journal_entries.meta->item_name', 'like', '%'.$search.'%')
+                    ->orWhere('journal_entries.label', 'like', '%'.$search.'%')
+                    ->orWhere('journal_entries.meta->staff', 'like', '%'.$search.'%')
+                    ->orWhereHas('journal', function (Builder|Relation $journalQuery) use ($search): void {
+                        $journalQuery->where('title', 'like', '%'.$search.'%')
+                            ->orWhere('note', 'like', '%'.$search.'%');
+                    });
+            });
+        }
+
+        if (filled($filters['staff_uuid'] ?? null)) {
+            $staffUuid = trim($filters['staff_uuid']);
+            $staffId = $this->resolveId(ltrim($staffUuid, '@'), 'user');
+            $normalizedUuid = $staffId ? make_uuid($staffId, 'user') : ltrim($staffUuid, '@');
+            $query->where(function (Builder $staffQuery) use ($normalizedUuid): void {
+                $staffQuery->where('journal_entries.meta->staff_uuid', $normalizedUuid)
+                    ->orWhere('journal_entries.meta->staff_uuid', '@'.$normalizedUuid);
+            });
+        }
+
+        if (filled($filters['supplier'] ?? null)) {
+            $supplier = trim($filters['supplier']);
+            if ($filters['supplier_exact'] ?? false) {
+                $supplierNameExpression = "COALESCE(NULLIF({$this->analyticsJsonExpression('journal_entries.meta', 'supplier_name')}, ''), NULLIF({$this->analyticsJsonExpression('journal_entries.meta', 'vendor_name')}, ''))";
+                $query->whereRaw("{$supplierNameExpression} = ?", [$supplier]);
+            } else {
+                $query->where(function (Builder $supplierQuery) use ($supplier): void {
+                    $supplierQuery->where('journal_entries.meta->supplier_name', 'like', '%'.$supplier.'%')
+                        ->orWhere('journal_entries.meta->vendor_name', 'like', '%'.$supplier.'%');
+                });
+            }
+        }
+    }
+
+    /** @param array<string, mixed> $filters
+     * @return array<string, mixed>
+     */
+    private function expenditureSummary(Builder $entries, string $groupBy): array
+    {
+        $totals = (clone $entries)
+            ->selectRaw('COUNT(*) as entry_count, COUNT(DISTINCT journal_id) as journal_count, COALESCE(SUM(amount), 0) as total_amount')
+            ->first();
+        $periodExpression = $groupBy === 'day'
+            ? $this->analyticsDayExpression('journal_entries.date')
+            : $this->analyticsMonthExpression('journal_entries.date');
+        $periods = (clone $entries)
+            ->selectRaw("MIN({$periodExpression}) as period, COALESCE(SUM(journal_entries.amount), 0) as total_amount, COUNT(*) as entry_count")
+            ->groupByRaw($periodExpression)
+            ->orderBy('period')
+            ->get()
+            ->map(fn (JournalEntry $entry): array => [
+                'period' => (string) $entry->period,
+                'total_amount' => round((float) $entry->total_amount, 2),
+                'entry_count' => (int) $entry->entry_count,
+            ])
+            ->all();
+
+        $itemNameExpression = "COALESCE(NULLIF({$this->analyticsJsonExpression('journal_entries.meta', 'item_name')}, ''), journal_entries.label)";
+        $itemsBySpend = $this->expenditureItemTotals(clone $entries, $itemNameExpression, 'total_spend');
+        $itemsByFrequency = $this->expenditureItemTotals(clone $entries, $itemNameExpression, 'entry_count');
+        $staffTotals = $this->expenditureStaffTotals(clone $entries);
+        $supplierTotals = $this->expenditureSupplierTotals(clone $entries);
+        $totalAmount = (float) ($totals?->total_amount ?? 0);
+        $entryCount = (int) ($totals?->entry_count ?? 0);
+
+        return [
+            'total_amount' => round($totalAmount, 2),
+            'entry_count' => $entryCount,
+            'journal_count' => (int) ($totals?->journal_count ?? 0),
+            'average_entry_amount' => $entryCount > 0 ? round($totalAmount / $entryCount, 2) : 0,
+            'group_by' => $groupBy,
+            'periods' => $periods,
+            'items_by_spend' => $itemsBySpend,
+            'items_by_frequency' => $itemsByFrequency,
+            'staff_totals' => $staffTotals,
+            'supplier_totals' => $supplierTotals,
+        ];
+    }
+
+    /** @return list<array{item_name: string, total_spend: float, entry_count: int}> */
+    private function expenditureItemTotals(Builder $entries, string $itemNameExpression, string $sortBy): array
+    {
+        return $entries
+            ->selectRaw("MIN({$itemNameExpression}) as item_name, COALESCE(SUM(journal_entries.amount), 0) as total_spend, COUNT(*) as entry_count")
+            ->groupByRaw($itemNameExpression)
+            ->orderByDesc($sortBy)
+            ->orderBy('item_name')
+            ->limit(8)
+            ->get()
+            ->map(fn (JournalEntry $entry): array => [
+                'item_name' => (string) $entry->item_name,
+                'total_spend' => round((float) $entry->total_spend, 2),
+                'entry_count' => (int) $entry->entry_count,
+            ])
+            ->all();
+    }
+
+    /** @return list<array{staff_uuid: string, staff_name: string, total_amount: float, entry_count: int}> */
+    private function expenditureStaffTotals(Builder $entries): array
+    {
+        $staffUuidExpression = $this->analyticsJsonExpression('journal_entries.meta', 'staff_uuid');
+        $staffNameExpression = $this->analyticsJsonExpression('journal_entries.meta', 'staff');
+
+        return $entries
+            ->whereRaw("NULLIF({$staffUuidExpression}, '') IS NOT NULL")
+            ->selectRaw("MIN({$staffUuidExpression}) as staff_uuid, MIN({$staffNameExpression}) as staff_name, COALESCE(SUM(journal_entries.amount), 0) as total_amount, COUNT(*) as entry_count")
+            ->groupByRaw("{$staffUuidExpression}, {$staffNameExpression}")
+            ->orderByDesc('total_amount')
+            ->limit(10)
+            ->get()
+            ->map(fn (JournalEntry $entry): array => [
+                'staff_uuid' => ltrim((string) $entry->staff_uuid, '@'),
+                'staff_name' => (string) ($entry->staff_name ?? 'Staff member'),
+                'total_amount' => round((float) $entry->total_amount, 2),
+                'entry_count' => (int) $entry->entry_count,
+            ])
+            ->all();
+    }
+
+    /** @return list<array{supplier_name: string, total_amount: float, entry_count: int}> */
+    private function expenditureSupplierTotals(Builder $entries): array
+    {
+        $supplierNameExpression = "COALESCE(NULLIF({$this->analyticsJsonExpression('journal_entries.meta', 'supplier_name')}, ''), NULLIF({$this->analyticsJsonExpression('journal_entries.meta', 'vendor_name')}, ''))";
+
+        return $entries
+            ->whereRaw("NULLIF({$supplierNameExpression}, '') IS NOT NULL")
+            ->selectRaw("MIN({$supplierNameExpression}) as supplier_name, COALESCE(SUM(journal_entries.amount), 0) as total_amount, COUNT(*) as entry_count")
+            ->groupByRaw($supplierNameExpression)
+            ->orderByDesc('total_amount')
+            ->limit(10)
+            ->get()
+            ->map(fn (JournalEntry $entry): array => [
+                'supplier_name' => (string) $entry->supplier_name,
+                'total_amount' => round((float) $entry->total_amount, 2),
+                'entry_count' => (int) $entry->entry_count,
+            ])
+            ->all();
+    }
+
+    /** @param array<int, array<string, mixed>> $items
+     * @return array<int, array<string, mixed>>
+     */
+    private function normalizeExpenditureStaff(Client $client, array $items): array
+    {
+        $staffIdsByItem = [];
+        foreach ($items as $index => $item) {
+            $staffUuid = trim((string) ($item['staff_uuid'] ?? ''));
+            if ($staffUuid === '') {
+                continue;
+            }
+
+            $staffId = $this->resolveId(ltrim($staffUuid, '@'), 'user');
+            if (! $staffId) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.staff_uuid" => ['Select a staff member from this business.'],
+                ]);
+            }
+
+            $staffIdsByItem[$index] = $staffId;
+        }
+
+        if ($staffIdsByItem === []) {
+            return $items;
+        }
+
+        $memberships = UserClient::query()
+            ->where('client_id', $client->id)
+            ->where('is_staff', true)
+            ->whereIn('user_id', array_values(array_unique($staffIdsByItem)))
+            ->with('user:id,name')
+            ->get()
+            ->keyBy('user_id');
+
+        foreach ($staffIdsByItem as $index => $staffId) {
+            $membership = $memberships->get($staffId);
+            if (! $membership?->user) {
+                throw ValidationException::withMessages([
+                    "items.{$index}.staff_uuid" => ['Select a staff member from this business.'],
+                ]);
+            }
+
+            $items[$index]['staff_uuid'] = make_uuid($staffId, 'user');
+            $items[$index]['staff'] = $membership->user->name;
+        }
+
+        return $items;
+    }
+
+    private function analyticsDayExpression(string $column): string
+    {
+        return match (DB::connection()->getDriverName()) {
+            'sqlite' => "strftime('%Y-%m-%d', {$column})",
+            'pgsql' => "TO_CHAR({$column}, 'YYYY-MM-DD')",
+            default => "DATE_FORMAT({$column}, '%Y-%m-%d')",
+        };
+    }
+
+    private function analyticsJsonExpression(string $column, string $key): string
+    {
+        $path = '$.'.$key;
+
+        return match (DB::connection()->getDriverName()) {
+            'sqlite' => "json_extract({$column}, '{$path}')",
+            'pgsql' => "{$column}->>'{$key}'",
+            default => "JSON_UNQUOTE(JSON_EXTRACT({$column}, '{$path}'))",
+        };
+    }
+
     /** @return array<string, mixed> */
     private function productRules(?Product $product = null): array
     {
@@ -661,7 +963,7 @@ class OsStoreController extends Controller
         return [
             'name' => ['required', 'string', 'max:255'],
             'sku' => ['nullable', 'string', 'max:64', $skuRule],
-            'category_id' => ['required', 'string', 'max:80'],
+            'category_id' => ['required', 'max:80'],
             'brand' => ['nullable', 'string', 'max:255'],
             'sub_title' => ['nullable', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:10000'],
@@ -779,13 +1081,14 @@ class OsStoreController extends Controller
         $categoryId = $this->resolveId($categoryIdentifier, 'product_category');
         $query = ProductCategory::query()->whereKey($categoryId)->where('status', 'active');
 
-        if ($client->use_generic_product_categories) {
-            $query->where(fn (Builder $categoryQuery) => $categoryQuery->where('client_id', $client->id)->orWhereNull('client_id'));
-        } else {
-            $query->where('client_id', $client->id);
-        }
+        // leave it commented for now
+        // if ($client->use_generic_product_categories) {
+        //     $query->where(fn(Builder $categoryQuery) => $categoryQuery->where('client_id', $client->id)->orWhereNull('client_id'));
+        // } else {
+        //     $query->where('client_id', $client->id);
+        // }
 
-        return $query->firstOrFail();
+        return $query->first();
     }
 
     private function activeClient(Request $request): Client
@@ -852,7 +1155,7 @@ class OsStoreController extends Controller
             });
         }
 
-        if (filled($filters['category_id'] ?? null)) {
+        if ((filled($filters['category_id'] ?? null) && is_int($filters['category_id']))) {
             $query->where('category_id', $this->resolveId($filters['category_id'], 'product_category') ?? -1);
         }
 

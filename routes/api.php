@@ -2,10 +2,14 @@
 
 use App\Http\Controllers\AccountsController;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\OAuthApplicationController;
+use App\Http\Controllers\Api\V1\OAuthUserInfoController;
 use App\Http\Controllers\Api\V1\OsAppController;
 use App\Http\Controllers\Api\V1\OsConnectController;
 use App\Http\Controllers\Api\V1\OsConnectPublicChannelController;
 use App\Http\Controllers\Api\V1\OsFileSystemController;
+use App\Http\Controllers\Api\V1\OsKycController;
+use App\Http\Controllers\Api\V1\OsReferenceController;
 use App\Http\Controllers\Api\V1\OsStoreController;
 use App\Http\Controllers\Api\V1\OsSystemAdminController;
 use App\Http\Controllers\Api\V1\OsWalletAirdropController;
@@ -66,7 +70,7 @@ Route::prefix('v1/')->group(function () {
     Route::post('apps/data/{xnamespace}', [AuthController::class, 'app_data']);
     Route::get('geo/all', [BotNetController::class, 'get_geo']);
     // Public routes (throttled against brute force)
-    Route::middleware('throttle:10,1')->group(function () {
+    Route::middleware('throttle:30,1')->group(function () {
         Route::post('app/boot/{xnamespace}', [AuthController::class, 'boot_xapp']);
         Route::post('auth/login', [AuthController::class, 'login']);
         Route::post('auth/register', [AuthController::class, 'register_user'])->withoutMiddleware(EnsureTokenIsValid::class);
@@ -77,6 +81,11 @@ Route::prefix('v1/')->group(function () {
         Route::post('client/store/{uuid}/devices/safecode', [BotNetController::class, 'store_find_bot']);
         Route::post('resolve/profile', [AccountsController::class, 'resoleve_profile']);
         Route::post('resolve/client/profile', [AccountsController::class, 'resoleve_client_profile']);
+    });
+
+    Route::middleware(['auth:passport', 'throttle:60,1'])->prefix('oauth')->group(function () {
+        Route::get('userinfo', OAuthUserInfoController::class)->name('oauth.userinfo');
+        Route::post('revoke', [OAuthUserInfoController::class, 'revoke'])->name('oauth.revoke');
     });
 
     Route::post('products/store/{uuid}/all', [ProductController::class, 'get_my_products']);
@@ -93,6 +102,13 @@ Route::prefix('v1/')->group(function () {
         Route::post('applications/membership/new/{uuid}', [AccountsController::class, 'join_circle'])->withoutMiddleware(EnsureTokenIsValid::class);
 
         Route::prefix('os/system')->group(function () {
+            Route::get('kyc', [OsKycController::class, 'adminIndex'])->middleware('throttle:60,1');
+            Route::put('kyc/{application}', [OsKycController::class, 'review'])
+                ->whereNumber('application')
+                ->middleware('throttle:30,1');
+            Route::get('kyc/{application}/documents/{side}', [OsKycController::class, 'downloadDocument'])
+                ->whereNumber('application')
+                ->middleware('throttle:30,1');
             Route::get('client-options', [OsSystemAdminController::class, 'clientOptions'])->middleware('throttle:60,1');
             Route::get('clients', [OsSystemAdminController::class, 'clients'])->middleware('throttle:60,1');
             Route::put('clients/{client}', [OsSystemAdminController::class, 'updateClient'])->whereNumber('client')->middleware('throttle:30,1');
@@ -121,10 +137,21 @@ Route::prefix('v1/')->group(function () {
                 Route::post('apps/{appId}/policies', [OsAppController::class, 'storeDeveloperAppPolicy'])
                     ->whereNumber('appId')
                     ->middleware('throttle:10,1');
+                Route::get('apps/{appId}/oauth', [OAuthApplicationController::class, 'show'])
+                    ->whereNumber('appId');
+                Route::put('apps/{appId}/oauth', [OAuthApplicationController::class, 'update'])
+                    ->whereNumber('appId')
+                    ->middleware('throttle:10,1');
+                Route::post('apps/{appId}/oauth/webhook-secret', [OAuthApplicationController::class, 'rotateWebhookSecret'])
+                    ->whereNumber('appId')
+                    ->middleware('throttle:5,1');
+                Route::delete('apps/{appId}/oauth', [OAuthApplicationController::class, 'destroy'])
+                    ->whereNumber('appId')
+                    ->middleware('throttle:10,1');
             });
 
         Route::prefix('os/wallet')
-            ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.wallet')
+            ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')
             ->group(function (): void {
                 Route::get('/', [OsWalletController::class, 'index'])->middleware('throttle:60,1');
                 Route::get('transactions', [OsWalletController::class, 'transactions'])->middleware('throttle:60,1');
@@ -133,6 +160,13 @@ Route::prefix('v1/')->group(function () {
                 Route::post('transfers', [OsWalletController::class, 'transfer'])->middleware('throttle:10,1');
                 Route::get('airdrop', [OsWalletAirdropController::class, 'index'])->middleware('throttle:60,1');
                 Route::post('airdrop/claim', [OsWalletAirdropController::class, 'claim'])->middleware('throttle:5,1');
+            });
+
+        Route::prefix('os/kyc')
+            ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')
+            ->group(function (): void {
+                Route::get('/', [OsKycController::class, 'show'])->middleware('throttle:60,1');
+                Route::post('/', [OsKycController::class, 'store'])->middleware('throttle:3,60');
             });
 
         Route::middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')->group(function () {
@@ -199,6 +233,7 @@ Route::prefix('v1/')->group(function () {
         Route::prefix('os/store')->middleware(EnsureXAppInstalled::class.':com.almaxcloud.xstore')->group(function () {
             Route::get('bootstrap', [OsStoreController::class, 'bootstrap']);
             Route::get('analytics', [OsStoreController::class, 'analytics']);
+            Route::get('staff', [OsStoreController::class, 'staff']);
             Route::get('products', [OsStoreController::class, 'products']);
             Route::get('marketplace', [OsStoreController::class, 'marketplace']);
             Route::post('products', [OsStoreController::class, 'storeProduct'])->middleware('throttle:60,1');
@@ -213,6 +248,10 @@ Route::prefix('v1/')->group(function () {
             Route::post('procurements/{stock}/receive', [OsStoreController::class, 'receiveProcurement'])->middleware('throttle:30,1');
             Route::get('expenditures', [OsStoreController::class, 'expenditures']);
             Route::post('expenditures', [OsStoreController::class, 'storeExpenditure'])->middleware('throttle:30,1');
+        });
+
+        Route::prefix('os/parser')->middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')->group(function () {
+            Route::post('resolve', [OsReferenceController::class, 'resolve'])->middleware('throttle:120,1');
         });
 
         Route::post('auth/me', [AuthController::class, 'me']);
