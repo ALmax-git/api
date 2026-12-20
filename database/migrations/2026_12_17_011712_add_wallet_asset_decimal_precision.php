@@ -28,20 +28,20 @@ return new class extends Migration
             throw new RuntimeException('Duplicate wallet asset rows must be reconciled before this migration can run.');
         }
 
-        Schema::table('assets', function (Blueprint $table): void {
-            $table->decimal('value', total: 36, places: 18)->unsigned()->default(0)->change();
-        });
+        // Schema::table('assets', function (Blueprint $table): void {
+        //     $table->decimal('value', total: 36, places: 18)->unsigned()->default(0)->change();
+        // });
 
-        Schema::table('wallet_assets', function (Blueprint $table): void {
-            $table->decimal('balance', total: 36, places: 18)->unsigned()->default(0)->change();
-            $table->decimal('locked_balance', total: 36, places: 18)->unsigned()->default(0)->change();
-            $table->decimal('pending_balance', total: 36, places: 18)->unsigned()->default(0)->change();
-            $table->unique(['wallet_id', 'asset_id'], 'wallet_assets_wallet_asset_unique');
-        });
+        // Schema::table('wallet_assets', function (Blueprint $table): void {
+        //     $table->decimal('balance', total: 36, places: 18)->unsigned()->default(0)->change();
+        //     $table->decimal('locked_balance', total: 36, places: 18)->unsigned()->default(0)->change();
+        //     $table->decimal('pending_balance', total: 36, places: 18)->unsigned()->default(0)->change();
+        //     $table->unique(['wallet_id', 'asset_id'], 'wallet_assets_wallet_asset_unique');
+        // });
 
-        Schema::table('transactions', function (Blueprint $table): void {
-            $table->decimal('network_fee', total: 36, places: 18)->unsigned()->default(0)->change();
-        });
+        // Schema::table('transactions', function (Blueprint $table): void {
+        //     $table->decimal('network_fee', total: 36, places: 18)->unsigned()->default(0)->change();
+        // });
     }
 
     /**
