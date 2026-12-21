@@ -253,8 +253,10 @@ Route::prefix('v1/')->group(function () {
             Route::delete('cart', [OsStoreCartController::class, 'clear'])->middleware('throttle:30,1');
             Route::put('cart/address', [OsStoreCartController::class, 'setAddress'])->middleware('throttle:30,1');
             Route::get('staff', [OsStoreController::class, 'staff']);
+            Route::post('staff', [OsStoreController::class, 'createStaff'])->middleware('throttle:10,1');
             Route::get('products', [OsStoreController::class, 'products']);
             Route::get('marketplace', [OsStoreController::class, 'marketplace']);
+            Route::post('products/{product}/like', [OsStoreController::class, 'toggleProductLike'])->middleware('throttle:30,1');
             Route::post('products', [OsStoreController::class, 'storeProduct'])->middleware('throttle:60,1');
             Route::get('products/{product}', [OsStoreController::class, 'showProduct']);
             Route::put('products/{product}', [OsStoreController::class, 'updateProduct'])->middleware('throttle:60,1');

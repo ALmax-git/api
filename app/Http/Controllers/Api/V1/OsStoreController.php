@@ -13,6 +13,7 @@ use App\Models\Journal;
 use App\Models\JournalEntry;
 use App\Models\Product;
 use App\Models\ProductCategory;
+use App\Models\ProductLike;
 use App\Models\ProductMedia;
 use App\Models\ProductVariant;
 use App\Models\Sale;
@@ -25,6 +26,7 @@ use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -100,6 +102,100 @@ class OsStoreController extends Controller
         ]);
     }
 
+    public function createStaff(Request $request): JsonResponse
+    {
+        $client = $this->activeClient($request);
+        $actor = $request->user();
+        abort_unless($actor instanceof User, Response::HTTP_UNAUTHORIZED);
+        abort_unless(
+            (int) $client->user_id === (int) $actor->id || check_if(user_access($actor->id), 'staff_management'),
+            Response::HTTP_FORBIDDEN,
+        );
+
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'string', 'email', 'max:255'],
+            'phone_number' => ['required', 'string', 'max:50'],
+        ]);
+        $emailAddress = Str::lower(trim($data['email']));
+
+        [$staffUser, $accountCreated] = DB::transaction(function () use ($actor, $client, $data, $emailAddress): array {
+            $staffUser = User::query()
+                ->where('email', $emailAddress)
+                ->lockForUpdate()
+                ->first();
+            $accountCreated = $staffUser === null;
+
+            if ($accountCreated) {
+                do {
+                    $username = 'staff_'.Str::lower(Str::random(20));
+                } while (User::query()->where('username', $username)->exists());
+
+                $staffUser = User::query()->create([
+                    'name' => trim($data['name']),
+                    'username' => $username,
+                    'email' => $emailAddress,
+                    'phone_number' => trim($data['phone_number']),
+                    'password' => Str::random(64),
+                    'client_id' => $client->id,
+                ]);
+            } else {
+                $staffUser->forceFill(['client_id' => $client->id])->save();
+            }
+
+            UserClient::query()->updateOrCreate(
+                [
+                    'user_id' => $staffUser->id,
+                    'client_id' => $client->id,
+                ],
+                [
+                    'is_staff' => true,
+                    'staff_number' => trim($data['phone_number']),
+                    'enroll_by_id' => $actor->id,
+                ],
+            );
+
+            return [$staffUser, $accountCreated];
+        });
+
+        if ($accountCreated) {
+            $emailSent = Password::sendResetLink(['email' => $staffUser->email]) === Password::RESET_LINK_SENT;
+        } else {
+            $staffName = e($staffUser->name);
+            $clientName = e($client->name);
+            $loginUrl = e(route('login'));
+            $content = <<<HTML
+                <p>Hello {$staffName},</p>
+                <p>{$clientName} has added you as a staff member in Core X.</p>
+                <p>Please sign in to your Core X account to access the workspace.</p>
+                <p><a href="{$loginUrl}">Sign in to Core X</a></p>
+                HTML;
+
+            $emailSent = email($staffUser->email, $content, "Core X staff access: {$client->name}");
+        }
+
+        $staffUuid = make_uuid($staffUser->id, 'user');
+
+        return response()->json([
+            'success' => true,
+            'message' => $emailSent
+                ? ($accountCreated ? 'Staff account created. A password reset email has been sent.' : 'Staff access updated. A sign-in email has been sent.')
+                : 'Staff access was saved, but the email could not be sent. Please try again.',
+            'email_sent' => $emailSent,
+            'account_created' => $accountCreated,
+            'staff' => [
+                'id' => $staffUuid,
+                'uuid' => $staffUuid,
+                'name' => $staffUser->name,
+                'username' => $staffUser->username,
+                'email' => $staffUser->email,
+                'phone_number' => $staffUser->phone_number,
+                'profile_photo_url' => $staffUser->profile_photo_url,
+                'access' => user_access($staffUser->id),
+            ],
+        ], Response::HTTP_CREATED);
+    }
+
     public function products(Request $request): JsonResponse
     {
         $client = $this->activeClient($request);
@@ -113,8 +209,10 @@ class OsStoreController extends Controller
             'page' => ['sometimes', 'integer', 'min:1'],
         ]);
 
-        $query = Product::query()
-            ->with(['category', 'client', 'variants', 'images'])
+        $query = $this->withProductLikeCounts(
+            Product::query()->with(['category', 'client', 'variants', 'images']),
+            $request,
+        )
             ->where('client_id', $client->id);
 
         $this->applyProductFilters($query, $filters);
@@ -141,8 +239,10 @@ class OsStoreController extends Controller
             'page' => ['sometimes', 'integer', 'min:1'],
         ]);
 
-        $query = Product::query()
-            ->with(['category', 'client', 'variants', 'images'])
+        $query = $this->withProductLikeCounts(
+            Product::query()->with(['category', 'client', 'variants', 'images']),
+            $request,
+        )
             ->where('status', ProductStatus::ACTIVE->value)
             ->where('is_index_able', true)
             ->whereHas('client', fn (Builder $clientQuery) => $clientQuery->where('status', 'active'));
@@ -189,6 +289,58 @@ class OsStoreController extends Controller
         ]);
     }
 
+    public function toggleProductLike(Request $request, string $product): JsonResponse
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, Response::HTTP_UNAUTHORIZED);
+
+        $productId = $this->resolveId($product, 'product');
+        $model = Product::query()
+            ->whereKey($productId)
+            ->where('status', ProductStatus::ACTIVE->value)
+            ->where('is_index_able', true)
+            ->whereHas('client', fn (Builder $client): Builder => $client->where('status', 'active'))
+            ->firstOrFail();
+
+        $isLiked = DB::transaction(function () use ($user, $model): bool {
+            User::query()->whereKey($user->getKey())->lockForUpdate()->firstOrFail();
+
+            $existingLikes = ProductLike::query()
+                ->where('user_id', $user->id)
+                ->where('product_id', $model->id)
+                ->whereNull('variant_id')
+                ->lockForUpdate()
+                ->get();
+
+            if ($existingLikes->isNotEmpty()) {
+                ProductLike::query()
+                    ->where('user_id', $user->id)
+                    ->where('product_id', $model->id)
+                    ->whereNull('variant_id')
+                    ->delete();
+
+                return false;
+            }
+
+            ProductLike::query()->create([
+                'user_id' => $user->id,
+                'product_id' => $model->id,
+                'variant_id' => null,
+            ]);
+
+            return true;
+        }, attempts: 3);
+
+        return response()->json([
+            'success' => true,
+            'is_liked' => $isLiked,
+            'likes_count' => ProductLike::query()
+                ->where('product_id', $model->id)
+                ->whereNull('variant_id')
+                ->count(),
+        ]);
+    }
+
     public function storeProduct(Request $request): JsonResponse
     {
         $client = $this->activeClient($request);
@@ -225,7 +377,11 @@ class OsStoreController extends Controller
     public function showProduct(Request $request, string $product): JsonResponse
     {
         $client = $this->activeClient($request);
-        $product = $this->productForClient($client, $product)->with(['category', 'client', 'variants', 'images'])->firstOrFail();
+        $query = $this->withProductLikeCounts(
+            $this->productForClient($client, $product)->with(['category', 'client', 'variants', 'images']),
+            $request,
+        );
+        $product = $query->firstOrFail();
 
         return response()->json([
             'success' => true,
@@ -1321,8 +1477,8 @@ class OsStoreController extends Controller
             });
         }
 
-        if ((filled($filters['category_id'] ?? null) && is_int($filters['category_id']))) {
-            $query->where('category_id', $this->resolveId($filters['category_id'], 'product_category') ?? -1);
+        if (filled($filters['category_id'] ?? null)) {
+            $query->where('category_id', $this->resolveId((string) $filters['category_id'], 'product_category') ?? -1);
         }
 
         if (isset($filters['min_price'])) {
@@ -1354,6 +1510,18 @@ class OsStoreController extends Controller
         };
     }
 
+    private function withProductLikeCounts(Builder $query, Request $request): Builder
+    {
+        $userId = $request->user()?->getAuthIdentifier() ?? 0;
+
+        return $query->withCount([
+            'likes' => fn (Builder $likes): Builder => $likes->whereNull('variant_id'),
+            'likes as liked_by_user_count' => fn (Builder $likes): Builder => $likes
+                ->whereNull('variant_id')
+                ->where('user_id', $userId),
+        ]);
+    }
+
     /** @return array<string, mixed> */
     private function serializeProduct(Product $product): array
     {
@@ -1379,6 +1547,8 @@ class OsStoreController extends Controller
             'discount' => (float) $product->discount,
             'available_stock' => $product->is_non_stock_item ? null : (int) $product->available_stock,
             'sold' => (int) $product->sold,
+            'likes_count' => (int) ($product->likes_count ?? 0),
+            'is_liked' => (int) ($product->liked_by_user_count ?? 0) > 0,
             'min_stock_value' => (int) $product->min_stock_value,
             'has_reminder' => (bool) $product->has_reminder,
             'is_non_stock_item' => (bool) $product->is_non_stock_item,
