@@ -90,6 +90,12 @@ Route::prefix('v1/')->group(function () {
         Route::post('revoke', [OAuthUserInfoController::class, 'revoke'])->name('oauth.revoke');
     });
 
+    Route::get('os/kyc/email/verify/{user}/{hash}', [OsKycController::class, 'verifyEmail'])
+        ->whereNumber('user')
+        ->where('hash', '[a-f0-9]{40}')
+        ->middleware(['signed:relative', 'throttle:10,1'])
+        ->name('api.v1.os.kyc.email.verify');
+
     Route::post('products/store/{uuid}/all', [ProductController::class, 'get_my_products']);
 
     Route::prefix('os/connect/public')->middleware('throttle:30,1')->group(function () {
@@ -169,6 +175,7 @@ Route::prefix('v1/')->group(function () {
             ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')
             ->group(function (): void {
                 Route::get('/', [OsKycController::class, 'show'])->middleware('throttle:60,1');
+                Route::post('email-verification', [OsKycController::class, 'sendEmailVerification'])->middleware('throttle:3,60');
                 Route::post('/', [OsKycController::class, 'store'])->middleware('throttle:3,60');
             });
 
@@ -256,6 +263,7 @@ Route::prefix('v1/')->group(function () {
             Route::post('staff', [OsStoreController::class, 'createStaff'])->middleware('throttle:10,1');
             Route::get('products', [OsStoreController::class, 'products']);
             Route::get('marketplace', [OsStoreController::class, 'marketplace']);
+            Route::put('products/listing', [OsStoreController::class, 'updateProductListing'])->middleware('throttle:60,1');
             Route::post('products/{product}/like', [OsStoreController::class, 'toggleProductLike'])->middleware('throttle:30,1');
             Route::post('products', [OsStoreController::class, 'storeProduct'])->middleware('throttle:60,1');
             Route::get('products/{product}', [OsStoreController::class, 'showProduct']);
@@ -322,7 +330,7 @@ Route::prefix('v1/')->group(function () {
         Route::post('client/store/devices/toggle/{device_id}/{payload_id}', [BotNetController::class, 'toggle_payload']);
 
         Route::get('auth/verify', [AuthController::class, 'verifyToken']); // Quick ping for X-POS connection checks
-        Route::get('auth/devices', [AuthController::class, 'activeDevices']);
+        Route::get('auth/devices', [AuitemsthController::class, 'activeDevices']);
         Route::post('auth/logout', [AuthController::class, 'logout']);
         Route::delete('auth/devices/{tokenId}', [AuthController::class, 'revokeDevice']);
         Route::post('auth/logout-all', [AuthController::class, 'logoutAll']);

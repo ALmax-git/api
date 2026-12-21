@@ -29,6 +29,13 @@ class KycApplication extends Model
         'document_number',
         'document_front_path',
         'document_back_path',
+        'face_capture_path',
+        'location_latitude',
+        'location_longitude',
+        'location_accuracy_meters',
+        'location_captured_at',
+        'biometric_consent_at',
+        'location_consent_at',
         'status',
         'review_note',
         'reviewed_by_id',
@@ -39,6 +46,10 @@ class KycApplication extends Model
         'document_number',
         'document_front_path',
         'document_back_path',
+        'face_capture_path',
+        'location_latitude',
+        'location_longitude',
+        'location_accuracy_meters',
     ];
 
     /** @return array<string, string> */
@@ -49,7 +60,13 @@ class KycApplication extends Model
             'date_of_birth' => 'encrypted',
             'address' => 'encrypted',
             'document_number' => 'encrypted',
+            'location_latitude' => 'encrypted',
+            'location_longitude' => 'encrypted',
+            'location_accuracy_meters' => 'encrypted',
             'review_note' => 'encrypted',
+            'location_captured_at' => 'datetime',
+            'biometric_consent_at' => 'datetime',
+            'location_consent_at' => 'datetime',
             'reviewed_at' => 'datetime',
         ];
     }

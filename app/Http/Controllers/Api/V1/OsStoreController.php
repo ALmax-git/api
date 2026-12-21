@@ -204,6 +204,7 @@ class OsStoreController extends Controller
             'category_id' => ['nullable', 'string', 'max:80'],
             'min_price' => ['nullable', 'numeric', 'min:0'],
             'max_price' => ['nullable', 'numeric', 'min:0'],
+            'is_index_able' => ['nullable', 'boolean'],
             'availability' => ['nullable', Rule::in(['all', 'in_stock', 'out_of_stock'])],
             'sort' => ['nullable', Rule::in(['newest', 'oldest', 'price_asc', 'price_desc', 'name'])],
             'page' => ['sometimes', 'integer', 'min:1'],
@@ -417,6 +418,65 @@ class OsStoreController extends Controller
             'success' => true,
             'message' => 'Product updated.',
             'product' => $this->serializeProduct($model),
+        ]);
+    }
+
+    public function updateProductListing(Request $request): JsonResponse
+    {
+        $client = $this->activeClient($request);
+        $data = $request->validate([
+            'products' => ['required', 'array', 'min:1', 'max:500'],
+            'products.*' => ['required', 'string', 'max:80', 'distinct'],
+            'is_index_able' => ['required', 'boolean'],
+        ]);
+
+        $productIds = array_map(
+            fn (string $identifier): ?int => $this->resolveId($identifier, 'product'),
+            $data['products'],
+        );
+
+        if (in_array(null, $productIds, true)) {
+            throw ValidationException::withMessages([
+                'products' => 'One or more product identifiers are invalid.',
+            ]);
+        }
+
+        $productIds = array_values(array_unique($productIds));
+        if (count($productIds) !== count($data['products'])) {
+            throw ValidationException::withMessages([
+                'products' => 'Each product can only be listed once per request.',
+            ]);
+        }
+
+        $updatedCount = DB::transaction(function () use ($client, $data, $productIds): int {
+            $products = Product::query()
+                ->where('client_id', $client->id)
+                ->whereIn('id', $productIds)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            abort_unless(
+                $products->count() === count($productIds),
+                Response::HTTP_NOT_FOUND,
+                'One or more products could not be found.',
+            );
+
+            foreach ($products as $product) {
+                $product->is_index_able = (bool) $data['is_index_able'];
+                $product->save();
+            }
+
+            return $products->count();
+        });
+
+        return response()->json([
+            'success' => true,
+            'updated' => $updatedCount,
+            'is_index_able' => (bool) $data['is_index_able'],
+            'message' => $data['is_index_able']
+                ? 'Marketplace indexing enabled for products.'
+                : 'Marketplace indexing disabled for products.',
         ]);
     }
 
@@ -1487,6 +1547,10 @@ class OsStoreController extends Controller
 
         if (isset($filters['max_price'])) {
             $query->where('sale_price', '<=', $filters['max_price']);
+        }
+
+        if (array_key_exists('is_index_able', $filters) && $filters['is_index_able'] !== null) {
+            $query->where('is_index_able', (bool) $filters['is_index_able']);
         }
 
         if (($filters['availability'] ?? 'all') === 'in_stock') {

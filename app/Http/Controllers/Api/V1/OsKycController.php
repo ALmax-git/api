@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\KycApplication;
 use App\Models\User;
+use App\Notifications\KycEmailVerificationNotification;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,6 +16,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -59,18 +62,26 @@ class OsKycController extends Controller
             'document_number' => ['required', 'string', 'min:3', 'max:128'],
             'document_front' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
             'document_back' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
+            'face_capture' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'location_latitude' => ['required', 'numeric', 'between:-90,90'],
+            'location_longitude' => ['required', 'numeric', 'between:-180,180'],
+            'location_accuracy_meters' => ['required', 'numeric', 'between:0,100000'],
+            'biometric_consent' => ['required', 'accepted'],
+            'location_consent' => ['required', 'accepted'],
         ]);
 
         $disk = Storage::disk('local');
         $frontPath = null;
         $backPath = null;
+        $facePath = null;
         try {
             $frontPath = $this->storeEncryptedDocument($request->file('document_front'), $user);
             if ($request->hasFile('document_back')) {
                 $backPath = $this->storeEncryptedDocument($request->file('document_back'), $user);
             }
+            $facePath = $this->storeEncryptedDocument($request->file('face_capture'), $user);
 
-            $application = DB::transaction(function () use ($user, $validated, $frontPath, $backPath): KycApplication {
+            $application = DB::transaction(function () use ($user, $validated, $frontPath, $backPath, $facePath): KycApplication {
                 $lockedUser = User::query()->lockForUpdate()->findOrFail($user->getKey());
                 $latest = $lockedUser->kycApplications()->latest('id')->first();
 
@@ -88,11 +99,18 @@ class OsKycController extends Controller
                     'document_number' => trim($validated['document_number']),
                     'document_front_path' => $frontPath,
                     'document_back_path' => $backPath,
+                    'face_capture_path' => $facePath,
+                    'location_latitude' => (string) $validated['location_latitude'],
+                    'location_longitude' => (string) $validated['location_longitude'],
+                    'location_accuracy_meters' => (string) $validated['location_accuracy_meters'],
+                    'location_captured_at' => now(),
+                    'biometric_consent_at' => now(),
+                    'location_consent_at' => now(),
                     'status' => KycApplication::Pending,
                 ]);
             });
         } catch (Throwable $exception) {
-            $disk->delete(array_filter([$frontPath, $backPath]));
+            $disk->delete(array_filter([$frontPath, $backPath, $facePath]));
             throw $exception;
         }
 
@@ -100,6 +118,44 @@ class OsKycController extends Controller
             'message' => 'KYC application submitted for Core X admin review.',
             'data' => ['application' => $this->serializeApplicant($application)],
         ], 201);
+    }
+
+    public function sendEmailVerification(Request $request): JsonResponse
+    {
+        $user = $this->authenticatedUser($request);
+        if (filled($user->email_verified_at)) {
+            return response()->json([
+                'message' => 'Your email address is already verified.',
+            ]);
+        }
+
+        $relativeVerificationUrl = URL::temporarySignedRoute(
+            'api.v1.os.kyc.email.verify',
+            now()->addHour(),
+            [
+                'user' => $user->getKey(),
+                'hash' => sha1((string) $user->email),
+            ],
+            absolute: false,
+        );
+        $verificationUrl = $request->getSchemeAndHttpHost().$relativeVerificationUrl;
+
+        $user->notify(new KycEmailVerificationNotification($verificationUrl, (string) $user->name));
+
+        return response()->json([
+            'message' => 'A verification link was sent to your account email address.',
+        ]);
+    }
+
+    public function verifyEmail(Request $request, User $user): View
+    {
+        abort_unless(hash_equals(sha1((string) $user->email), (string) $request->route('hash')), 403);
+
+        if (blank($user->email_verified_at)) {
+            $user->forceFill(['email_verified_at' => now()])->save();
+        }
+
+        return view('kyc.email-verified');
     }
 
     public function adminIndex(Request $request): JsonResponse
@@ -180,11 +236,13 @@ class OsKycController extends Controller
     public function downloadDocument(Request $request, KycApplication $application, string $side): StreamedResponse
     {
         $this->authorizeCoreXAdmin($request);
-        abort_unless(in_array($side, ['front', 'back'], true), 404);
+        abort_unless(in_array($side, ['front', 'back', 'face'], true), 404);
 
         $path = $side === 'front'
             ? $application->document_front_path
-            : $application->document_back_path;
+            : ($side === 'back'
+                ? $application->document_back_path
+                : $application->face_capture_path);
 
         abort_if(blank($path), 404, 'This application has no document for that side.');
 
@@ -232,6 +290,9 @@ class OsKycController extends Controller
             'address' => $application->address,
             'document_type' => $application->document_type,
             'document_number_masked' => $this->maskDocumentNumber($application->document_number),
+            'face_capture_submitted' => filled($application->face_capture_path),
+            'location_captured' => filled($application->location_latitude)
+                && filled($application->location_longitude),
             'status' => $application->status,
             'review_note' => $application->review_note,
             'reviewed_at' => $application->reviewed_at?->toIso8601String(),
@@ -252,6 +313,18 @@ class OsKycController extends Controller
             ] : null,
             'has_document_front' => filled($application->document_front_path),
             'has_document_back' => filled($application->document_back_path),
+            'has_face_capture' => filled($application->face_capture_path),
+            'location' => filled($application->location_latitude)
+                && filled($application->location_longitude)
+                    ? [
+                        'latitude' => $application->location_latitude,
+                        'longitude' => $application->location_longitude,
+                        'accuracy_meters' => (float) $application->location_accuracy_meters,
+                        'captured_at' => $application->location_captured_at?->toIso8601String(),
+                    ]
+                    : null,
+            'biometric_consent_at' => $application->biometric_consent_at?->toIso8601String(),
+            'location_consent_at' => $application->location_consent_at?->toIso8601String(),
             'reviewed_by_id' => $application->reviewed_by_id,
         ];
     }
