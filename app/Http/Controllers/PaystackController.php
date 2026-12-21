@@ -226,6 +226,8 @@ class PaystackController extends Controller
             Log::alert('The verified payment does not match this wallet funding checkout: ' . $transactionHistory->tx_ref, [$paidAmountInKobo, $expectedAmountInKobo]);
             return response()->json([
                 'success' => false,
+                'status' => $data['status'] ?? null,
+                'data' => [$paidAmountInKobo, $expectedAmountInKobo],
                 'message' => 'The verified payment does not match this wallet funding checkout.',
             ], 422);
         }
