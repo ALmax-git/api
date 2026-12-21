@@ -219,7 +219,7 @@ class PaystackController extends Controller
 
         if (($data['status'] ?? null) !== 'success'
             || ! is_int($paidAmountInKobo)
-            || $paidAmountInKobo !== $expectedAmountInKobo
+            || $paidAmountInKobo < $expectedAmountInKobo
             || ! hash_equals((string) $transactionHistory->tx_ref, $verifiedReference)
             || $paidCurrency !== $expectedCurrency
         ) {
@@ -227,12 +227,11 @@ class PaystackController extends Controller
             return response()->json([
                 'success' => false,
                 'status' => $data['status'] ?? null,
-                'data' => [$paidAmountInKobo, $expectedAmountInKobo],
                 'message' => 'The verified payment does not match this wallet funding checkout.',
             ], 422);
         }
 
-        return $this->processSuccessfulPayment($transactionHistory, $paidAmountInKobo / 100);
+        return $this->processSuccessfulPayment($transactionHistory, $expectedAmountInKobo / 100);
     }
 
     protected function processSuccessfulPayment(TransactionHistory $history, float|int $amount_settled)
