@@ -4,12 +4,14 @@ use App\Http\Controllers\AccountsController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\OAuthApplicationController;
 use App\Http\Controllers\Api\V1\OAuthUserInfoController;
+use App\Http\Controllers\Api\V1\OsAccountAddressController;
 use App\Http\Controllers\Api\V1\OsAppController;
 use App\Http\Controllers\Api\V1\OsConnectController;
 use App\Http\Controllers\Api\V1\OsConnectPublicChannelController;
 use App\Http\Controllers\Api\V1\OsFileSystemController;
 use App\Http\Controllers\Api\V1\OsKycController;
 use App\Http\Controllers\Api\V1\OsReferenceController;
+use App\Http\Controllers\Api\V1\OsStoreCartController;
 use App\Http\Controllers\Api\V1\OsStoreController;
 use App\Http\Controllers\Api\V1\OsSystemAdminController;
 use App\Http\Controllers\Api\V1\OsWalletAirdropController;
@@ -170,6 +172,16 @@ Route::prefix('v1/')->group(function () {
                 Route::post('/', [OsKycController::class, 'store'])->middleware('throttle:3,60');
             });
 
+        Route::prefix('os/account/addresses')
+            ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')
+            ->group(function (): void {
+                Route::get('/', [OsAccountAddressController::class, 'index'])->middleware('throttle:60,1');
+                Route::post('/', [OsAccountAddressController::class, 'store'])->middleware('throttle:30,1');
+                Route::put('{address}', [OsAccountAddressController::class, 'update'])->whereNumber('address')->middleware('throttle:30,1');
+                Route::patch('{address}/default', [OsAccountAddressController::class, 'setDefault'])->whereNumber('address')->middleware('throttle:30,1');
+                Route::delete('{address}', [OsAccountAddressController::class, 'destroy'])->whereNumber('address')->middleware('throttle:30,1');
+            });
+
         Route::middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')->group(function () {
             Route::get('os/setup', [SetupController::class, 'index']);
             Route::post('os/setup/clients', [SetupController::class, 'storeClient']);
@@ -234,6 +246,12 @@ Route::prefix('v1/')->group(function () {
         Route::prefix('os/store')->middleware(EnsureXAppInstalled::class.':com.almaxcloud.xstore')->group(function () {
             Route::get('bootstrap', [OsStoreController::class, 'bootstrap']);
             Route::get('analytics', [OsStoreController::class, 'analytics']);
+            Route::get('cart', [OsStoreCartController::class, 'index'])->middleware('throttle:60,1');
+            Route::post('cart/items', [OsStoreCartController::class, 'add'])->middleware('throttle:60,1');
+            Route::put('cart/items/{cartItem}', [OsStoreCartController::class, 'update'])->middleware('throttle:60,1');
+            Route::delete('cart/items/{cartItem}', [OsStoreCartController::class, 'remove'])->middleware('throttle:60,1');
+            Route::delete('cart', [OsStoreCartController::class, 'clear'])->middleware('throttle:30,1');
+            Route::put('cart/address', [OsStoreCartController::class, 'setAddress'])->middleware('throttle:30,1');
             Route::get('staff', [OsStoreController::class, 'staff']);
             Route::get('products', [OsStoreController::class, 'products']);
             Route::get('marketplace', [OsStoreController::class, 'marketplace']);
@@ -249,6 +267,7 @@ Route::prefix('v1/')->group(function () {
             Route::post('procurements/{stock}/receive', [OsStoreController::class, 'receiveProcurement'])->middleware('throttle:30,1');
             Route::get('expenditures', [OsStoreController::class, 'expenditures']);
             Route::post('expenditures', [OsStoreController::class, 'storeExpenditure'])->middleware('throttle:30,1');
+            Route::post('expenditures/{journal}/amend', [OsStoreController::class, 'amendExpenditure'])->middleware('throttle:30,1');
         });
 
         Route::prefix('os/parser')->middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')->group(function () {

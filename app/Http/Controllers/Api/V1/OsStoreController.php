@@ -612,7 +612,10 @@ class OsStoreController extends Controller
                 'entries' => function (Builder|Relation $query) use ($client, $filters): void {
                     $query->where('client_id', $client->id)
                         ->where('type', JournalEntryType::NEGATIVE->value)
-                        ->where('meta->source', self::ExpenditureSource);
+                        ->where('meta->source', self::ExpenditureSource)
+                        ->where(function (Builder|Relation $activeQuery): void {
+                            $activeQuery->whereNull('has_amendment')->orWhere('has_amendment', false);
+                        });
                     $this->applyExpenditureFilters($query, $filters);
                 },
                 'user',
@@ -620,9 +623,19 @@ class OsStoreController extends Controller
             ->latest('date')
             ->paginate(30, ['*'], 'page', (int) ($filters['page'] ?? 1));
 
+        $amendments = JournalEntry::query()
+            ->where('client_id', $client->id)
+            ->whereIn('journal_id', $journals->getCollection()->modelKeys())
+            ->where('meta->source', self::ExpenditureSource)
+            ->where('has_amendment', true)
+            ->with('amend_by')
+            ->orderBy('amendment_at')
+            ->get()
+            ->groupBy('journal_id');
+
         return response()->json([
             'success' => true,
-            'expenditures' => $journals->getCollection()->map(function (Journal $journal): array {
+            'expenditures' => $journals->getCollection()->map(function (Journal $journal) use ($amendments): array {
                 return [
                     'id' => make_uuid($journal->id, 'journal'),
                     'title' => $journal->title,
@@ -635,6 +648,15 @@ class OsStoreController extends Controller
                         'amount' => (float) $entry->amount,
                         'type' => $entry->type?->value ?? $entry->type,
                         'meta' => $entry->meta ?? [],
+                    ])->values(),
+                    'amendments' => $amendments->get($journal->id, collect())->map(fn (JournalEntry $entry): array => [
+                        'id' => make_uuid($entry->id, 'journal_entry'),
+                        'label' => $entry->label,
+                        'amount' => (float) $entry->amount,
+                        'meta' => $entry->meta ?? [],
+                        'reason' => $entry->amendment_reason,
+                        'amended_at' => $entry->amendment_at,
+                        'amended_by' => $entry->amend_by?->name,
                     ])->values(),
                 ];
             })->values(),
@@ -717,13 +739,157 @@ class OsStoreController extends Controller
         ], Response::HTTP_CREATED);
     }
 
+    public function amendExpenditure(Request $request, string $journal): JsonResponse
+    {
+        $client = $this->activeClient($request);
+        $data = $request->validate([
+            'title' => ['required', 'string', 'max:255'],
+            'note' => ['nullable', 'string', 'max:2000'],
+            'date' => ['required', 'date'],
+            'amendment_reason' => ['required', 'string', 'max:2000'],
+            'items' => ['required', 'array', 'min:1', 'max:100'],
+            'items.*.staff_uuid' => ['nullable', 'string', 'max:100'],
+            'items.*.item_name' => ['required', 'string', 'max:255'],
+            'items.*.unit_price' => ['required', 'numeric', 'min:0'],
+            'items.*.total_price' => ['required', 'numeric', 'min:0.01'],
+            'items.*.staff' => ['nullable', 'string', 'max:255'],
+            'items.*.vendor_name' => ['nullable', 'string', 'max:255'],
+            'items.*.supplier_name' => ['nullable', 'string', 'max:255'],
+        ]);
+        $data['items'] = $this->normalizeExpenditureStaff($client, $data['items']);
+        $user = $request->user();
+        abort_unless($user instanceof User, Response::HTTP_UNAUTHORIZED);
+
+        $journalId = $this->resolveId($journal, 'journal');
+        abort_unless($journalId, Response::HTTP_NOT_FOUND);
+
+        $amendedJournal = DB::transaction(function () use ($client, $user, $data, $journalId): Journal {
+            $journal = Journal::query()
+                ->where('client_id', $client->id)
+                ->whereKey($journalId)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $currentEntries = JournalEntry::query()
+                ->where('journal_id', $journal->id)
+                ->where('client_id', $client->id)
+                ->where('type', JournalEntryType::NEGATIVE->value)
+                ->where('meta->source', self::ExpenditureSource)
+                ->where(function (Builder $activeQuery): void {
+                    $activeQuery->whereNull('has_amendment')->orWhere('has_amendment', false);
+                })
+                ->lockForUpdate()
+                ->get();
+
+            abort_if($currentEntries->isEmpty(), Response::HTTP_NOT_FOUND, 'The active expenditure journal was not found.');
+
+            $reason = trim($data['amendment_reason']);
+            $previousJournal = [
+                'title' => $journal->title,
+                'note' => $journal->note,
+                'date' => $journal->date?->format('Y-m-d'),
+            ];
+            foreach ($currentEntries as $entry) {
+                $entryMeta = $entry->meta ?? [];
+                $entryMeta['amendment_snapshot'] = $previousJournal;
+
+                $entry->forceFill([
+                    'has_amendment' => true,
+                    'amend_by_id' => $user->id,
+                    'amendment_at' => now(),
+                    'amendment_reason' => $reason,
+                    'meta' => $entryMeta,
+                ])->save();
+
+                $journal->entries()->create([
+                    'client_id' => $client->id,
+                    'user_id' => $user->id,
+                    'label' => 'Reversal: '.$entry->label,
+                    'currency' => $entry->currency ?: 'NGN',
+                    'amount' => $entry->amount,
+                    'type' => JournalEntryType::POSITIVE->value,
+                    'date' => now(),
+                    'is_adjustment' => true,
+                    'is_verified' => false,
+                    'journal_entry_id' => $entry->id,
+                    'meta' => [
+                        'source' => 'xstore_expenditure_amendment',
+                        'reverses_entry_uuid' => make_uuid($entry->id, 'journal_entry'),
+                        'amendment_reason' => $reason,
+                    ],
+                ]);
+            }
+
+            $journal->forceFill([
+                'title' => trim($data['title']),
+                'note' => $data['note'] ?? ' ',
+                'date' => $data['date'],
+            ])->save();
+
+            foreach ($data['items'] as $item) {
+                $meta = [
+                    'source' => self::ExpenditureSource,
+                    'staff_uuid' => $item['staff_uuid'] ?? null,
+                    'item_name' => trim($item['item_name']),
+                    'unit_price' => (float) $item['unit_price'],
+                    'total_price' => (float) $item['total_price'],
+                    'staff' => $item['staff'] ?? null,
+                    'vendor_name' => $item['vendor_name'] ?? null,
+                    'supplier_name' => $item['supplier_name'] ?? ($item['vendor_name'] ?? null),
+                    'amendment_reason' => $reason,
+                ];
+
+                $journal->entries()->create([
+                    'client_id' => $client->id,
+                    'user_id' => $user->id,
+                    'label' => $meta['item_name'],
+                    'currency' => 'NGN',
+                    'amount' => $meta['total_price'],
+                    'type' => JournalEntryType::NEGATIVE->value,
+                    'date' => $data['date'],
+                    'is_adjustment' => false,
+                    'is_verified' => false,
+                    'meta' => $meta,
+                ]);
+            }
+
+            return $journal->load(['entries' => function (Builder|Relation $query) use ($client): void {
+                $query->where('client_id', $client->id)
+                    ->where('type', JournalEntryType::NEGATIVE->value)
+                    ->where('meta->source', self::ExpenditureSource)
+                    ->where(function (Builder|Relation $activeQuery): void {
+                        $activeQuery->whereNull('has_amendment')->orWhere('has_amendment', false);
+                    });
+            }]);
+        });
+
+        return response()->json([
+            'success' => true,
+            'expenditure' => [
+                'id' => make_uuid($amendedJournal->id, 'journal'),
+                'title' => $amendedJournal->title,
+                'date' => $amendedJournal->date,
+                'entries' => $amendedJournal->entries->map(fn (JournalEntry $entry): array => [
+                    'id' => make_uuid($entry->id, 'journal_entry'),
+                    'label' => $entry->label,
+                    'amount' => (float) $entry->amount,
+                    'type' => $entry->type?->value ?? $entry->type,
+                    'meta' => $entry->meta ?? [],
+                ])->values(),
+            ],
+        ]);
+    }
+
     /** @param array<string, mixed> $filters */
     private function expenditureEntries(Client $client, array $filters): Builder
     {
         $query = JournalEntry::query()
             ->where('journal_entries.client_id', $client->id)
             ->where('journal_entries.type', JournalEntryType::NEGATIVE->value)
-            ->where('journal_entries.meta->source', self::ExpenditureSource);
+            ->where('journal_entries.meta->source', self::ExpenditureSource)
+            ->where(function (Builder $activeQuery): void {
+                $activeQuery->whereNull('journal_entries.has_amendment')->orWhere('journal_entries.has_amendment', false);
+            });
 
         $this->applyExpenditureFilters($query, $filters);
 
@@ -1367,6 +1533,9 @@ class OsStoreController extends Controller
             ->where('client_id', $client->id)
             ->where('type', JournalEntryType::NEGATIVE->value)
             ->where('meta->source', self::ExpenditureSource)
+            ->where(function (Builder $activeQuery): void {
+                $activeQuery->whereNull('has_amendment')->orWhere('has_amendment', false);
+            })
             ->whereBetween('date', [$trendStart, $currentTime])
             ->selectRaw("{$expenditureMonthExpression} as month_key, COALESCE(SUM(amount), 0) as total")
             ->groupByRaw($expenditureMonthExpression)
@@ -1393,6 +1562,9 @@ class OsStoreController extends Controller
                 ->where('client_id', $client->id)
                 ->where('type', JournalEntryType::NEGATIVE->value)
                 ->where('meta->source', self::ExpenditureSource)
+                ->where(function (Builder $activeQuery): void {
+                    $activeQuery->whereNull('has_amendment')->orWhere('has_amendment', false);
+                })
                 ->whereBetween('date', [$monthStart, $currentTime])
                 ->sum('amount'),
             'monthly_trends' => array_values($monthlyTrends),
