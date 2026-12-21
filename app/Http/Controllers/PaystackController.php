@@ -46,16 +46,16 @@ class PaystackController extends Controller
         $hasClientAccess = $wallet->client_id !== null
             && (int) $wallet->client_id === (int) $user->client_id
             && Client::query()
-                ->whereKey($wallet->client_id)
-                ->whereNull('deleted_at')
-                ->where(function (Builder $query) use ($user): void {
-                    $query->where('user_id', $user->id)
-                        ->orWhereIn('clients.id', UserClient::query()
-                            ->select('client_id')
-                            ->where('user_id', $user->id)
-                            ->whereNull('deleted_at'));
-                })
-                ->exists();
+            ->whereKey($wallet->client_id)
+            ->whereNull('deleted_at')
+            ->where(function (Builder $query) use ($user): void {
+                $query->where('user_id', $user->id)
+                    ->orWhereIn('clients.id', UserClient::query()
+                        ->select('client_id')
+                        ->where('user_id', $user->id)
+                        ->whereNull('deleted_at'));
+            })
+            ->exists();
 
         abort_unless($isPersonalWallet || $hasClientAccess, 403, 'You cannot fund this wallet.');
 
@@ -95,10 +95,12 @@ class PaystackController extends Controller
         $initializedReference = (string) ($body['data']['reference'] ?? '');
         $checkoutUrl = (string) ($body['data']['authorization_url'] ?? '');
 
-        if (! $response->successful()
+        if (
+            ! $response->successful()
             || empty($body['status'])
             || blank($checkoutUrl)
-            || ! hash_equals($tx_ref, $initializedReference)) {
+            || ! hash_equals($tx_ref, $initializedReference)
+        ) {
             return response()->json([
                 'success' => false,
                 'message' => $body['message'] ?? 'Failed to initialize Paystack checkout.',
@@ -219,7 +221,9 @@ class PaystackController extends Controller
             || ! is_int($paidAmountInKobo)
             || $paidAmountInKobo !== $expectedAmountInKobo
             || ! hash_equals((string) $transactionHistory->tx_ref, $verifiedReference)
-            || $paidCurrency !== $expectedCurrency) {
+            || $paidCurrency !== $expectedCurrency
+        ) {
+            Log::alert('The verified payment does not match this wallet funding checkout: ' . $transactionHistory->tx_ref, [$paidAmountInKobo, $expectedAmountInKobo]);
             return response()->json([
                 'success' => false,
                 'message' => 'The verified payment does not match this wallet funding checkout.',
@@ -271,7 +275,7 @@ class PaystackController extends Controller
 
             $wallet = Wallet::query()
                 ->with(['assets' => function ($query) {
-                    $query->whereHas('asset', fn ($assetQuery) => $assetQuery->where('code', 'NGN'));
+                    $query->whereHas('asset', fn($assetQuery) => $assetQuery->where('code', 'NGN'));
                 }])
                 ->lockForUpdate()
                 ->findOrFail($history->wallet_id);
@@ -283,7 +287,7 @@ class PaystackController extends Controller
             $history->save();
 
             $_wallet = Wallet::with(['assets' => function ($query) {
-                $query->whereHas('asset', fn ($assetQuery) => $assetQuery->where('code', 'NGN'));
+                $query->whereHas('asset', fn($assetQuery) => $assetQuery->where('code', 'NGN'));
             }])->findOrFail(1);
 
             $_wallet_asset = $this->getOrCreateWalletAsset($_wallet, 'NGN');
