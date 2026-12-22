@@ -35,7 +35,7 @@ class OsCircleController extends Controller
         $membershipByCircleId = CircleMembership::query()
             ->where('user_id', $user->getKey())
             ->whereIn('circle_id', $circles->getCollection()->modelKeys())
-            ->get(['circle_id', 'status'])
+            ->get(['circle_id', 'status', 'request_note', 'review_note', 'reviewed_at'])
             ->keyBy('circle_id');
         $preKycApproved = $this->userHasCommunityPreApproval($user);
 
@@ -43,8 +43,18 @@ class OsCircleController extends Controller
             'data' => [
                 'circles' => $circles->getCollection()->map(function (Circle $circle) use ($membershipByCircleId, $preKycApproved): array {
                     $serialized = $this->serializeCircle($circle);
-                    $serialized['membership_status'] = $membershipByCircleId->get($circle->getKey())?->status;
-                    $serialized['can_request'] = $preKycApproved && $serialized['membership_status'] !== CircleMembership::Active;
+                    $membership = $membershipByCircleId->get($circle->getKey());
+                    $serialized['membership_status'] = $membership?->status;
+                    $serialized['request_note'] = $membership?->request_note;
+                    $serialized['review_note'] = $membership?->review_note;
+                    $serialized['reviewed_at'] = $membership?->reviewed_at?->toIso8601String();
+                    $serialized['can_request'] = $preKycApproved
+                        && ! in_array($serialized['membership_status'], [
+                            CircleMembership::Requested,
+                            CircleMembership::Active,
+                            CircleMembership::Invited,
+                            'suspended',
+                        ], true);
 
                     return $serialized;
                 })->values(),
@@ -61,34 +71,59 @@ class OsCircleController extends Controller
     public function requestToJoin(Request $request, Circle $circle): JsonResponse
     {
         $user = $request->user();
-        abort_unless($circle->status === 'active' && $circle->visibility === 'public' && $circle->join_policy === 'request', 404, 'This circle is not open for join requests.');
         abort_unless($this->userHasCommunityPreApproval($user), 403, 'Your community pre-KYC must be approved before requesting to join a circle.');
-
-        $membership = CircleMembership::query()->firstOrNew([
-            'circle_id' => $circle->getKey(),
-            'user_id' => $user->getKey(),
+        $validated = $request->validate([
+            'message' => ['nullable', 'string', 'max:1000'],
         ]);
-        if (in_array($membership->status, [CircleMembership::Requested, CircleMembership::Active], true)) {
-            return response()->json([
-                'message' => $membership->status === CircleMembership::Active
-                    ? 'You are already a member of this circle.'
-                    : 'Your request is already awaiting review.',
-                'data' => ['membership_status' => $membership->status],
-            ]);
-        }
-        abort_if($membership->status === 'suspended', 403, 'Your membership in this circle is suspended. Contact a Core X administrator.');
 
-        $membership->fill([
-            'invited_by_id' => null,
-            'role' => CircleMembership::Member,
-            'status' => CircleMembership::Requested,
-            'joined_at' => null,
-        ])->save();
+        [$membership, $message, $statusCode] = DB::transaction(function () use ($circle, $user, $validated): array {
+            $lockedCircle = Circle::query()->lockForUpdate()->findOrFail($circle->getKey());
+            abort_unless($lockedCircle->status === 'active' && $lockedCircle->visibility === 'public' && $lockedCircle->join_policy === 'request', 404, 'This circle is not open for join requests.');
+
+            $membership = CircleMembership::query()
+                ->where('circle_id', $lockedCircle->getKey())
+                ->where('user_id', $user->getKey())
+                ->lockForUpdate()
+                ->first() ?? new CircleMembership([
+                    'circle_id' => $lockedCircle->getKey(),
+                    'user_id' => $user->getKey(),
+                ]);
+
+            if (in_array($membership->status, [CircleMembership::Requested, CircleMembership::Active, CircleMembership::Invited], true)) {
+                return [
+                    $membership,
+                    $membership->status === CircleMembership::Active
+                        ? 'You are already a member of this circle.'
+                        : ($membership->status === CircleMembership::Invited
+                            ? 'Your request was accepted. Complete identity review before circle chat is enabled.'
+                            : 'Your request is already awaiting review.'),
+                    200,
+                ];
+            }
+            abort_if($membership->status === 'suspended', 403, 'Your membership in this circle is suspended. Contact a Core X administrator.');
+
+            $membership->fill([
+                'invited_by_id' => null,
+                'role' => CircleMembership::Member,
+                'status' => CircleMembership::Requested,
+                'request_note' => filled($validated['message'] ?? null) ? trim($validated['message']) : null,
+                'review_note' => null,
+                'reviewed_by_id' => null,
+                'reviewed_at' => null,
+                'joined_at' => null,
+            ])->save();
+
+            return [$membership, 'Your circle request was sent for review.', 202];
+        });
 
         return response()->json([
-            'message' => 'Your circle request was sent for review.',
-            'data' => ['membership_status' => $membership->status],
-        ], 202);
+            'message' => $message,
+            'data' => [
+                'membership_status' => $membership->status,
+                'request_note' => $membership->request_note,
+                'review_note' => $membership->review_note,
+            ],
+        ], $statusCode);
     }
 
     public function index(Request $request): JsonResponse
@@ -262,6 +297,9 @@ class OsCircleController extends Controller
             'invited_by_id' => $request->user()->getKey(),
             'role' => CircleMembership::Member,
             'status' => CircleMembership::Active,
+            'review_note' => null,
+            'reviewed_by_id' => $request->user()->getKey(),
+            'reviewed_at' => now(),
             'joined_at' => now(),
         ]);
         $membership->save();
@@ -279,12 +317,13 @@ class OsCircleController extends Controller
         $validated = $request->validate([
             'role' => ['sometimes', Rule::in([CircleMembership::Member, CircleMembership::Lead])],
             'status' => ['sometimes', Rule::in([CircleMembership::Requested, CircleMembership::Active, CircleMembership::Invited, CircleMembership::Denied, 'suspended', 'left'])],
+            'review_note' => ['nullable', 'string', 'max:1000', 'required_if:status,'.CircleMembership::Denied.',suspended'],
         ]);
         if (($validated['status'] ?? null) === CircleMembership::Active) {
             abort_unless($this->userHasApprovedKyc($membership->user()->firstOrFail()), 422, 'Approve the member’s Co Dev KYC application before reactivating them.');
         }
 
-        DB::transaction(function () use ($circle, $membership, $validated): void {
+        DB::transaction(function () use ($request, $circle, $membership, $validated): void {
             $lockedCircle = Circle::query()->lockForUpdate()->findOrFail($circle->getKey());
             $lockedMembership = CircleMembership::query()->lockForUpdate()->findOrFail($membership->getKey());
             abort_unless((int) $lockedMembership->circle_id === (int) $lockedCircle->getKey(), 404);
@@ -300,6 +339,22 @@ class OsCircleController extends Controller
             }
 
             $lockedMembership->fill($validated);
+            if (array_key_exists('status', $validated)) {
+                if ($validated['status'] === CircleMembership::Requested) {
+                    $lockedMembership->reviewed_by_id = null;
+                    $lockedMembership->reviewed_at = null;
+                } else {
+                    $lockedMembership->reviewed_by_id = $request->user()->getKey();
+                    $lockedMembership->reviewed_at = now();
+                }
+
+                if (! in_array($validated['status'], [CircleMembership::Denied, 'suspended'], true)) {
+                    $lockedMembership->review_note = null;
+                }
+            }
+            if (($validated['status'] ?? null) === CircleMembership::Active && $lockedMembership->joined_at === null) {
+                $lockedMembership->joined_at = now();
+            }
             if (($validated['status'] ?? null) !== CircleMembership::Active && $lockedMembership->role === CircleMembership::Lead) {
                 $lockedMembership->role = CircleMembership::Member;
             }
@@ -317,7 +372,17 @@ class OsCircleController extends Controller
     {
         $this->authorizeCoreXAdmin($request);
         abort_unless((int) $membership->circle_id === (int) $circle->getKey(), 404);
-        $membership->forceFill(['status' => 'left', 'role' => CircleMembership::Member])->save();
+        DB::transaction(function () use ($request, $circle, $membership): void {
+            Circle::query()->lockForUpdate()->findOrFail($circle->getKey());
+            $lockedMembership = CircleMembership::query()->lockForUpdate()->findOrFail($membership->getKey());
+            $lockedMembership->forceFill([
+                'status' => 'left',
+                'role' => CircleMembership::Member,
+                'review_note' => null,
+                'reviewed_by_id' => $request->user()->getKey(),
+                'reviewed_at' => now(),
+            ])->save();
+        });
 
         return response()->json(['message' => 'Member removed from the circle.']);
     }
@@ -470,6 +535,9 @@ class OsCircleController extends Controller
             'id' => $membership->getKey(),
             'role' => $membership->role,
             'status' => $membership->status,
+            'request_note' => $membership->request_note,
+            'review_note' => $membership->review_note,
+            'reviewed_at' => $membership->reviewed_at?->toIso8601String(),
             'joined_at' => $membership->joined_at?->toIso8601String(),
             'user' => $user ? [
                 'id' => $identityVisibleToMembers ? make_uuid((int) $user->getKey(), 'user') : null,

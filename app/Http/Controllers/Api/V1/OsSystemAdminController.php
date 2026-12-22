@@ -630,6 +630,7 @@ class OsSystemAdminController extends Controller
     {
         $history = data_get($user->meta, 'corex_admin_status_history', []);
         $latestStatusChange = is_array($history) ? end($history) : false;
+        $communityProfile = data_get($user->meta, 'co_dev_profile', []);
 
         return [
             'id' => (int) $user->getKey(),
@@ -643,6 +644,18 @@ class OsSystemAdminController extends Controller
             'email_verified' => filled($user->email_verified_at),
             'created_at' => $user->created_at?->toIso8601String(),
             'pre_kyc' => data_get($user->meta, 'co_dev_pre_kyc', ['status' => 'not_requested']),
+            'community_profile' => [
+                'bio' => $user->bio,
+                'location' => data_get($communityProfile, 'location'),
+                'occupation' => $user->occupation,
+                'interests' => array_values(array_filter((array) data_get($communityProfile, 'interests', []), 'is_string')),
+                'skills' => array_values(array_filter((array) data_get($communityProfile, 'skills', []), 'is_string')),
+                'current_project' => data_get($communityProfile, 'current_project'),
+                'years_experience' => data_get($communityProfile, 'years_experience'),
+                'goals' => data_get($communityProfile, 'goals'),
+                'mentorship_preference' => data_get($communityProfile, 'mentorship_preference'),
+                'portfolio_url' => data_get($communityProfile, 'portfolio_url'),
+            ],
             'latest_status_change' => is_array($latestStatusChange) ? $latestStatusChange : null,
             'protected' => in_array((int) $user->getKey(), [1, 2], true),
         ];
@@ -666,6 +679,6 @@ class OsSystemAdminController extends Controller
 
     private function authorizeSystemAdmin(Request $request): void
     {
-        abort_unless((int) $request->user()?->getAuthIdentifier() === 1, 403, 'System settings are restricted to the primary administrator.');
+        abort_unless(in_array((int) $request->user()?->getAuthIdentifier(), [1, 2], true), 403, 'System settings are restricted to Core X administrators.');
     }
 }

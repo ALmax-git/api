@@ -30,13 +30,20 @@ class CircleMembership extends Model
         'invited_by_id',
         'role',
         'status',
+        'request_note',
+        'review_note',
+        'reviewed_by_id',
+        'reviewed_at',
         'joined_at',
     ];
 
     /** @return array<string, string> */
     protected function casts(): array
     {
-        return ['joined_at' => 'datetime'];
+        return [
+            'joined_at' => 'datetime',
+            'reviewed_at' => 'datetime',
+        ];
     }
 
     public function circle(): BelongsTo
@@ -52,5 +59,10 @@ class CircleMembership extends Model
     public function inviter(): BelongsTo
     {
         return $this->belongsTo(User::class, 'invited_by_id');
+    }
+
+    public function reviewer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reviewed_by_id');
     }
 }
