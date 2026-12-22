@@ -36,6 +36,10 @@ class KycApplication extends Model
         'location_captured_at',
         'biometric_consent_at',
         'location_consent_at',
+        'identity_document_verified_at',
+        'identity_document_verified_by_id',
+        'in_person_face_verified_at',
+        'in_person_face_verified_by_id',
         'status',
         'review_note',
         'reviewed_by_id',
@@ -67,6 +71,8 @@ class KycApplication extends Model
             'location_captured_at' => 'datetime',
             'biometric_consent_at' => 'datetime',
             'location_consent_at' => 'datetime',
+            'identity_document_verified_at' => 'datetime',
+            'in_person_face_verified_at' => 'datetime',
             'reviewed_at' => 'datetime',
         ];
     }
@@ -79,5 +85,15 @@ class KycApplication extends Model
     public function reviewer(): BelongsTo
     {
         return $this->belongsTo(User::class, 'reviewed_by_id');
+    }
+
+    public function identityDocumentReviewer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'identity_document_verified_by_id');
+    }
+
+    public function inPersonFaceReviewer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'in_person_face_verified_by_id');
     }
 }

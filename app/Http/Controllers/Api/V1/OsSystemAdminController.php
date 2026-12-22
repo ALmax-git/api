@@ -27,6 +27,156 @@ class OsSystemAdminController extends Controller
 
     private const int PageSize = 30;
 
+    public function users(Request $request): JsonResponse
+    {
+        $this->authorizeSystemAdmin($request);
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', Rule::enum(UserStatus::class)],
+            'pre_kyc_status' => ['nullable', Rule::in(['not_requested', 'pending', 'approved', 'rejected'])],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $query = User::query();
+        if (filled($validated['search'] ?? null)) {
+            $search = trim($validated['search']);
+            $resolvedUserId = ctype_digit($search) ? (int) $search : (int) get_id($search, 'user');
+            $query->where(function (Builder $userQuery) use ($search, $resolvedUserId): void {
+                $userQuery->where('name', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('phone_number', 'like', "%{$search}%")
+                    ->orWhere('username', 'like', "%{$search}%");
+                if ($resolvedUserId > 0) {
+                    $userQuery->orWhere('id', $resolvedUserId);
+                }
+            });
+        }
+        if (filled($validated['status'] ?? null)) {
+            $query->where('status', $validated['status']);
+        }
+        if (filled($validated['pre_kyc_status'] ?? null)) {
+            $preKycStatus = $validated['pre_kyc_status'];
+            if ($preKycStatus === 'not_requested') {
+                $query->where(function (Builder $userQuery): void {
+                    $userQuery->whereNull('meta->co_dev_pre_kyc->status')
+                        ->orWhere('meta->co_dev_pre_kyc->status', 'not_requested');
+                });
+            } else {
+                $query->where('meta->co_dev_pre_kyc->status', $preKycStatus);
+            }
+        }
+
+        $users = $query->orderByDesc('id')->paginate($validated['per_page'] ?? self::PageSize);
+
+        return response()->json([
+            'data' => [
+                'users' => $users->getCollection()->map(fn (User $user): array => $this->serializeSystemUser($user))->values(),
+                'pagination' => $this->paginationData($users),
+                'status_options' => UserStatus::options(),
+            ],
+        ]);
+    }
+
+    public function updateUserStatus(Request $request, User $user): JsonResponse
+    {
+        $this->authorizeSystemAdmin($request);
+        abort_if(in_array((int) $user->getKey(), [1, 2], true), 403, 'The Core X system administrator accounts are protected from status changes.');
+
+        $validated = $request->validate([
+            'status' => ['required', Rule::enum(UserStatus::class)],
+            'reason' => [
+                Rule::requiredIf(fn (): bool => in_array($request->input('status'), [
+                    UserStatus::SUSPENDED->value,
+                    UserStatus::BANNED->value,
+                    UserStatus::REJECTED->value,
+                    UserStatus::UNDER_REVIEW->value,
+                ], true)),
+                'nullable',
+                'string',
+                'min:3',
+                'max:500',
+            ],
+        ]);
+
+        $updatedUser = DB::transaction(function () use ($request, $user, $validated): User {
+            $lockedUser = User::query()->lockForUpdate()->findOrFail($user->getKey());
+            abort_if(in_array((int) $lockedUser->getKey(), [1, 2], true), 403, 'The Core X system administrator accounts are protected from status changes.');
+
+            $meta = is_array($lockedUser->meta) ? $lockedUser->meta : [];
+            $history = is_array($meta['corex_admin_status_history'] ?? null)
+                ? $meta['corex_admin_status_history']
+                : [];
+            $history[] = [
+                'status' => $validated['status'],
+                'reason' => filled($validated['reason'] ?? null) ? trim($validated['reason']) : null,
+                'changed_by_id' => (int) $request->user()->getAuthIdentifier(),
+                'changed_at' => now()->toIso8601String(),
+            ];
+            $meta['corex_admin_status_history'] = array_slice($history, -50);
+
+            $lockedUser->forceFill([
+                'status' => $validated['status'],
+                'meta' => $meta,
+            ])->save();
+            if ($validated['status'] !== UserStatus::ACTIVE->value) {
+                $lockedUser->tokens()->delete();
+            }
+
+            return $lockedUser;
+        });
+
+        return response()->json([
+            'message' => 'User account status updated.',
+            'data' => ['user' => $this->serializeSystemUser($updatedUser)],
+        ]);
+    }
+
+    public function reviewPreKyc(Request $request, User $user): JsonResponse
+    {
+        $this->authorizeSystemAdmin($request);
+        abort_if(in_array((int) $user->getKey(), [1, 2], true), 422, 'System administrators do not need community pre-approval.');
+
+        $validated = $request->validate([
+            'status' => ['required', Rule::in(['approved', 'rejected'])],
+            'review_note' => ['nullable', 'string', 'max:1000', 'required_if:status,rejected'],
+        ]);
+        abort_unless(data_get($user->meta, 'co_dev_pre_kyc.status') === 'pending', 409, 'This user does not have a pending community pre-KYC request.');
+        if ($validated['status'] === 'approved') {
+            abort_unless(filled($user->email_verified_at), 422, 'Verify the user’s email before approving community pre-KYC.');
+            abort_if(blank($user->phone_number), 422, 'The user must add a phone number before community pre-KYC can be approved.');
+            abort_if($user->status?->value !== UserStatus::ACTIVE->value, 422, 'Only active user accounts can receive community pre-approval.');
+            $profile = data_get($user->meta, 'co_dev_profile', []);
+            abort_if(blank($user->bio), 422, 'The user must complete a short community introduction before pre-approval.');
+            abort_if(
+                ! filled(data_get($profile, 'interests.0')) && ! filled(data_get($profile, 'skills.0')),
+                422,
+                'The user must add at least one interest or skill before pre-approval.',
+            );
+        }
+
+        $updatedUser = DB::transaction(function () use ($request, $user, $validated): User {
+            $lockedUser = User::query()->lockForUpdate()->findOrFail($user->getKey());
+            $meta = is_array($lockedUser->meta) ? $lockedUser->meta : [];
+            abort_unless(data_get($meta, 'co_dev_pre_kyc.status') === 'pending', 409, 'This user’s community pre-KYC request was already reviewed.');
+            $meta['co_dev_pre_kyc'] = [
+                'status' => $validated['status'],
+                'requested_at' => data_get($meta, 'co_dev_pre_kyc.requested_at'),
+                'reviewed_at' => now()->toIso8601String(),
+                'reviewed_by_id' => (int) $request->user()->getAuthIdentifier(),
+                'review_note' => filled($validated['review_note'] ?? null) ? trim($validated['review_note']) : null,
+            ];
+            $lockedUser->forceFill(['meta' => $meta])->save();
+
+            return $lockedUser;
+        });
+
+        return response()->json([
+            'message' => 'Community pre-KYC review saved.',
+            'data' => ['user' => $this->serializeSystemUser($updatedUser)],
+        ]);
+    }
+
     public function clients(Request $request): JsonResponse
     {
         $this->authorizeSystemAdmin($request);
@@ -472,6 +622,29 @@ class OsSystemAdminController extends Controller
                 'id' => $domain->client->id,
                 'name' => $domain->client->name,
             ] : null,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function serializeSystemUser(User $user): array
+    {
+        $history = data_get($user->meta, 'corex_admin_status_history', []);
+        $latestStatusChange = is_array($history) ? end($history) : false;
+
+        return [
+            'id' => (int) $user->getKey(),
+            'uuid' => make_uuid((int) $user->getKey(), 'user'),
+            'name' => $user->name,
+            'username' => $user->username,
+            'email' => $user->email,
+            'phone_number' => $user->phone_number,
+            'profile_photo_url' => $user->profile_photo_url,
+            'status' => $this->enumValue($user->status),
+            'email_verified' => filled($user->email_verified_at),
+            'created_at' => $user->created_at?->toIso8601String(),
+            'pre_kyc' => data_get($user->meta, 'co_dev_pre_kyc', ['status' => 'not_requested']),
+            'latest_status_change' => is_array($latestStatusChange) ? $latestStatusChange : null,
+            'protected' => in_array((int) $user->getKey(), [1, 2], true),
         ];
     }
 

@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\V1\OAuthApplicationController;
 use App\Http\Controllers\Api\V1\OAuthUserInfoController;
 use App\Http\Controllers\Api\V1\OsAccountAddressController;
 use App\Http\Controllers\Api\V1\OsAppController;
+use App\Http\Controllers\Api\V1\OsCircleController;
 use App\Http\Controllers\Api\V1\OsConnectController;
 use App\Http\Controllers\Api\V1\OsConnectPublicChannelController;
 use App\Http\Controllers\Api\V1\OsFileSystemController;
@@ -117,6 +118,18 @@ Route::prefix('v1/')->group(function () {
             Route::get('kyc/{application}/documents/{side}', [OsKycController::class, 'downloadDocument'])
                 ->whereNumber('application')
                 ->middleware('throttle:30,1');
+            Route::get('circles', [OsCircleController::class, 'adminIndex'])->middleware('throttle:60,1');
+            Route::post('circles', [OsCircleController::class, 'store'])->middleware('throttle:20,1');
+            Route::put('circles/{circle}', [OsCircleController::class, 'update'])->whereNumber('circle')->middleware('throttle:30,1');
+            Route::get('circles/{circle}/members', [OsCircleController::class, 'members'])->whereNumber('circle');
+            Route::post('circles/{circle}/members', [OsCircleController::class, 'addMember'])->whereNumber('circle')->middleware('throttle:30,1');
+            Route::put('circles/{circle}/members/{membership}', [OsCircleController::class, 'updateMember'])
+                ->whereNumber('circle')
+                ->whereNumber('membership')
+                ->middleware('throttle:30,1');
+            Route::delete('circles/{circle}/members/{membership}', [OsCircleController::class, 'removeMember'])
+                ->whereNumber('circle')
+                ->whereNumber('membership');
             Route::get('client-options', [OsSystemAdminController::class, 'clientOptions'])->middleware('throttle:60,1');
             Route::get('clients', [OsSystemAdminController::class, 'clients'])->middleware('throttle:60,1');
             Route::put('clients/{client}', [OsSystemAdminController::class, 'updateClient'])->whereNumber('client')->middleware('throttle:30,1');
@@ -126,6 +139,9 @@ Route::prefix('v1/')->group(function () {
             Route::get('domains', [OsSystemAdminController::class, 'domains'])->middleware('throttle:60,1');
             Route::post('domains', [OsSystemAdminController::class, 'storeDomain'])->middleware('throttle:20,1');
             Route::put('domains/{domain}', [OsSystemAdminController::class, 'updateDomain'])->whereNumber('domain')->middleware('throttle:30,1');
+            Route::get('users', [OsSystemAdminController::class, 'users'])->middleware('throttle:60,1');
+            Route::put('users/{user}/status', [OsSystemAdminController::class, 'updateUserStatus'])->whereNumber('user')->middleware('throttle:30,1');
+            Route::put('users/{user}/pre-kyc', [OsSystemAdminController::class, 'reviewPreKyc'])->whereNumber('user')->middleware('throttle:30,1');
         });
 
         Route::prefix('os/apps')->group(function () {
@@ -176,6 +192,10 @@ Route::prefix('v1/')->group(function () {
             ->group(function (): void {
                 Route::get('/', [OsKycController::class, 'show'])->middleware('throttle:60,1');
                 Route::post('email-verification', [OsKycController::class, 'sendEmailVerification'])->middleware('throttle:3,60');
+                Route::put('profile', [OsKycController::class, 'updateCommunityProfile'])->middleware('throttle:30,1');
+                Route::post('pre-approval', [OsKycController::class, 'requestCommunityPreApproval'])->middleware('throttle:5,1');
+                Route::get('circles', [OsCircleController::class, 'explore'])->middleware('throttle:60,1');
+                Route::post('circles/{circle}/join-requests', [OsCircleController::class, 'requestToJoin'])->whereNumber('circle')->middleware('throttle:10,1');
                 Route::post('/', [OsKycController::class, 'store'])->middleware('throttle:3,60');
             });
 
@@ -204,6 +224,11 @@ Route::prefix('v1/')->group(function () {
             'throttle:xconnect-api',
         ])->group(function () {
             Route::get('bootstrap', [OsConnectController::class, 'bootstrap']);
+            Route::get('circles', [OsCircleController::class, 'index']);
+            Route::get('circles/{circle}/messages', [OsCircleController::class, 'messages'])->whereNumber('circle');
+            Route::post('circles/{circle}/messages', [OsCircleController::class, 'sendMessage'])
+                ->whereNumber('circle')
+                ->middleware('throttle:30,1');
             Route::put('network', [OsConnectController::class, 'setNetworkMode'])->middleware('throttle:20,1');
             Route::post('presence/heartbeat', [OsConnectController::class, 'heartbeat'])->middleware('throttle:12,1');
             Route::post('presence/offline', [OsConnectController::class, 'offline'])->middleware('throttle:12,1');

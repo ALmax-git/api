@@ -479,6 +479,18 @@ class User extends Authenticatable
         return $this->hasMany(KycApplication::class);
     }
 
+    public function circleMemberships(): HasMany
+    {
+        return $this->hasMany(CircleMembership::class);
+    }
+
+    public function circles(): BelongsToMany
+    {
+        return $this->belongsToMany(Circle::class, 'circle_memberships')
+            ->withPivot(['role', 'status', 'joined_at', 'invited_by_id'])
+            ->wherePivot('status', CircleMembership::Active);
+    }
+
     public function country(): BelongsTo
     {
         return $this->belongsTo(Country::class, 'country_id');
@@ -561,20 +573,20 @@ class User extends Authenticatable
         return $this->hasMany(LeaveRoute::class, 'user_id');
     }
 
-    public function scopeTrustScore()
+    public function getTrustScoreAttribute(): int
     {
+        $meta = is_array($this->meta) ? $this->meta : [];
 
-        $trust_score = 0;
-        if (in_array('trust_score', $this->meta)) {
-            $trust_score = $this->meta['trust_score'] ?? 0;
-        } else {
-            $meta = $this->meta;
-            $meta['trust_score'] = 0;
-            $this->meta = $meta;
-            $this->save();
-        }
+        return max(0, min(100, (int) data_get($meta, 'community_trust.score', 0)));
+    }
 
-        return $trust_score;
+    /** @return array<int, array{key: string, label: string, points: int, max_points: int, complete: bool}> */
+    public function getTrustScoreBreakdownAttribute(): array
+    {
+        $meta = is_array($this->meta) ? $this->meta : [];
+        $breakdown = data_get($meta, 'community_trust.breakdown', []);
+
+        return is_array($breakdown) ? $breakdown : [];
     }
 
     public function get_leave_route(): array

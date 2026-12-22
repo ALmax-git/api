@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\UserStatus;
 use App\Http\Controllers\Controller;
 use App\Models\KycApplication;
 use App\Models\User;
 use App\Notifications\KycEmailVerificationNotification;
+use App\Services\CommunityTrustScoreService;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\View\View;
@@ -34,6 +36,15 @@ class OsKycController extends Controller
         $canSubmit = $latest === null || $latest->status === KycApplication::Rejected;
         $emailVerified = filled($user->email_verified_at);
         $phonePresent = filled($user->phone_number);
+        $communityProfile = data_get($user->meta, 'co_dev_profile', []);
+        if (is_array($communityProfile)) {
+            $communityProfile['bio'] = $user->bio;
+            $communityProfile['occupation'] = $user->occupation;
+            $communityProfile['visibility'] = $user->visibility ?: 'private';
+        }
+        $isSystemAdmin = in_array((int) $user->getAuthIdentifier(), [1, 2], true);
+        $preKyc = data_get($user->meta, 'co_dev_pre_kyc', ['status' => 'not_requested']);
+        $trust = app(CommunityTrustScoreService::class)->calculate($user, $latest);
 
         return response()->json([
             'data' => [
@@ -41,15 +52,127 @@ class OsKycController extends Controller
                     'email_verified' => $emailVerified,
                     'phone_present' => $phonePresent,
                     'can_submit' => $canSubmit && $emailVerified && $phonePresent,
+                    'can_request_pre_approval' => ! $isSystemAdmin
+                        && $emailVerified
+                        && $phonePresent
+                        && filled($user->bio)
+                        && (filled(data_get($communityProfile, 'interests.0')) || filled(data_get($communityProfile, 'skills.0')))
+                        && ! in_array(data_get($preKyc, 'status'), ['pending', 'approved'], true),
+                ],
+                'community_profile' => is_array($communityProfile) ? $communityProfile : [],
+                'pre_kyc' => is_array($preKyc) ? $preKyc : ['status' => 'not_requested'],
+                'trust' => $trust,
+                'capabilities' => [
+                    'system_admin' => $isSystemAdmin,
+                    'face_verification_required' => ! $isSystemAdmin,
                 ],
                 'application' => $latest ? $this->serializeApplicant($latest) : null,
             ],
         ]);
     }
 
+    public function updateCommunityProfile(Request $request): JsonResponse
+    {
+        $user = $this->authenticatedUser($request);
+        $validated = $request->validate([
+            'bio' => ['sometimes', 'nullable', 'string', 'max:1500'],
+            'location' => ['sometimes', 'nullable', 'string', 'max:160'],
+            'interests' => ['sometimes', 'array', 'max:12'],
+            'interests.*' => ['required', 'string', 'min:2', 'max:80', 'distinct'],
+            'skills' => ['sometimes', 'array', 'max:20'],
+            'skills.*' => ['required', 'string', 'min:2', 'max:80', 'distinct'],
+            'current_project' => ['sometimes', 'nullable', 'string', 'max:500'],
+            'years_experience' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:60'],
+            'goals' => ['sometimes', 'nullable', 'string', 'max:2000'],
+            'mentorship_preference' => ['sometimes', 'nullable', Rule::in(['seeking', 'offering', 'both', 'not_now'])],
+            'portfolio_url' => ['sometimes', 'nullable', 'url', 'max:2048'],
+            'occupation' => ['sometimes', 'nullable', 'string', 'max:160'],
+            'visibility' => ['sometimes', Rule::in(['public', 'private', 'protected'])],
+        ]);
+
+        $meta = is_array($user->meta) ? $user->meta : [];
+        $profile = is_array($meta['co_dev_profile'] ?? null) ? $meta['co_dev_profile'] : [];
+        $profile = array_replace($profile, $validated);
+
+        foreach (['location', 'current_project', 'goals', 'portfolio_url', 'occupation'] as $field) {
+            if (array_key_exists($field, $profile) && is_string($profile[$field])) {
+                $profile[$field] = trim($profile[$field]);
+            }
+        }
+
+        foreach (['interests', 'skills'] as $field) {
+            if (array_key_exists($field, $profile)) {
+                $profile[$field] = array_values(array_unique(array_map(
+                    static fn (string $value): string => trim($value),
+                    $profile[$field],
+                )));
+            }
+        }
+
+        $meta['co_dev_profile'] = $profile;
+        $userUpdates = ['meta' => $meta];
+        if (array_key_exists('occupation', $validated)) {
+            $userUpdates['occupation'] = $profile['occupation'] ?: null;
+        }
+        if (array_key_exists('visibility', $validated)) {
+            $userUpdates['visibility'] = $validated['visibility'];
+        }
+        if (array_key_exists('bio', $validated)) {
+            $userUpdates['bio'] = trim((string) $validated['bio']);
+            $profile['bio'] = $userUpdates['bio'];
+        }
+        $user->forceFill($userUpdates)->save();
+        $trust = app(CommunityTrustScoreService::class)->refresh($user);
+
+        return response()->json([
+            'message' => 'Your Co Dev member profile was saved.',
+            'data' => [
+                'community_profile' => $profile,
+                'trust' => $trust,
+            ],
+        ]);
+    }
+
+    public function requestCommunityPreApproval(Request $request): JsonResponse
+    {
+        $user = $this->authenticatedUser($request);
+        abort_if(in_array((int) $user->getKey(), [1, 2], true), 422, 'System administrators do not need community pre-approval.');
+        abort_unless($user->status?->value === UserStatus::ACTIVE->value, 403, 'Only active accounts can request community pre-approval.');
+        abort_unless(filled($user->email_verified_at), 422, 'Verify your email before requesting community pre-approval.');
+        abort_if(blank($user->phone_number), 422, 'Add a phone number before requesting community pre-approval.');
+
+        $profile = data_get($user->meta, 'co_dev_profile', []);
+        abort_if(blank($user->bio), 422, 'Add a short introduction to your Co Dev profile first.');
+        abort_if(
+            ! filled(data_get($profile, 'interests.0')) && ! filled(data_get($profile, 'skills.0')),
+            422,
+            'Add at least one interest or skill to your Co Dev profile first.',
+        );
+
+        $current = data_get($user->meta, 'co_dev_pre_kyc', []);
+        abort_if(data_get($current, 'status') === 'approved', 409, 'Your community pre-approval is already approved.');
+        abort_if(data_get($current, 'status') === 'pending', 409, 'Your community pre-approval is already awaiting review.');
+
+        $meta = is_array($user->meta) ? $user->meta : [];
+        $meta['co_dev_pre_kyc'] = [
+            'status' => 'pending',
+            'requested_at' => now()->toIso8601String(),
+            'reviewed_at' => null,
+            'reviewed_by_id' => null,
+            'review_note' => null,
+        ];
+        $user->forceFill(['meta' => $meta])->save();
+
+        return response()->json([
+            'message' => 'Your community profile is queued for pre-approval review.',
+            'data' => ['pre_kyc' => $meta['co_dev_pre_kyc']],
+        ], 202);
+    }
+
     public function store(Request $request): JsonResponse
     {
         $user = $this->authenticatedUser($request);
+        $isSystemAdmin = in_array((int) $user->getKey(), [1, 2], true);
 
         abort_unless(filled($user->email_verified_at), 403, 'Verify your email before applying for KYC review.');
         abort_if(blank($user->phone_number), 422, 'Add a phone number to your account before applying for KYC review.');
@@ -62,11 +185,11 @@ class OsKycController extends Controller
             'document_number' => ['required', 'string', 'min:3', 'max:128'],
             'document_front' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
             'document_back' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:5120'],
-            'face_capture' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'face_capture' => [$isSystemAdmin ? 'nullable' : 'required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'location_latitude' => ['required', 'numeric', 'between:-90,90'],
             'location_longitude' => ['required', 'numeric', 'between:-180,180'],
             'location_accuracy_meters' => ['required', 'numeric', 'between:0,100000'],
-            'biometric_consent' => ['required', 'accepted'],
+            'biometric_consent' => [$isSystemAdmin ? 'sometimes' : 'required', 'accepted'],
             'location_consent' => ['required', 'accepted'],
         ]);
 
@@ -79,7 +202,9 @@ class OsKycController extends Controller
             if ($request->hasFile('document_back')) {
                 $backPath = $this->storeEncryptedDocument($request->file('document_back'), $user);
             }
-            $facePath = $this->storeEncryptedDocument($request->file('face_capture'), $user);
+            if (! $isSystemAdmin && $request->hasFile('face_capture')) {
+                $facePath = $this->storeEncryptedDocument($request->file('face_capture'), $user);
+            }
 
             $application = DB::transaction(function () use ($user, $validated, $frontPath, $backPath, $facePath): KycApplication {
                 $lockedUser = User::query()->lockForUpdate()->findOrFail($user->getKey());
@@ -104,7 +229,7 @@ class OsKycController extends Controller
                     'location_longitude' => (string) $validated['location_longitude'],
                     'location_accuracy_meters' => (string) $validated['location_accuracy_meters'],
                     'location_captured_at' => now(),
-                    'biometric_consent_at' => now(),
+                    'biometric_consent_at' => $isSystemAdmin ? null : now(),
                     'location_consent_at' => now(),
                     'status' => KycApplication::Pending,
                 ]);
@@ -116,7 +241,10 @@ class OsKycController extends Controller
 
         return response()->json([
             'message' => 'KYC application submitted for Core X admin review.',
-            'data' => ['application' => $this->serializeApplicant($application)],
+            'data' => [
+                'application' => $this->serializeApplicant($application),
+                'trust' => app(CommunityTrustScoreService::class)->refresh($user, $application),
+            ],
         ], 201);
     }
 
@@ -153,6 +281,7 @@ class OsKycController extends Controller
 
         if (blank($user->email_verified_at)) {
             $user->forceFill(['email_verified_at' => now()])->save();
+            app(CommunityTrustScoreService::class)->refresh($user);
         }
 
         return view('kyc.email-verified');
@@ -173,7 +302,7 @@ class OsKycController extends Controller
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
-        $query = KycApplication::query()->with('user:id,name,email,phone_number');
+        $query = KycApplication::query()->with('user:id,name,email,phone_number,meta,bio');
 
         if (filled($validated['status'] ?? null)) {
             $query->where('status', $validated['status']);
@@ -209,12 +338,35 @@ class OsKycController extends Controller
         $validated = $request->validate([
             'status' => ['required', Rule::in([KycApplication::UnderReview, KycApplication::Approved, KycApplication::Rejected])],
             'review_note' => ['nullable', 'string', 'max:2000', 'required_if:status,'.KycApplication::Rejected],
+            'document_identity_confirmed' => ['sometimes', 'boolean'],
+            'in_person_face_confirmed' => ['sometimes', 'boolean'],
         ]);
 
         $updated = DB::transaction(function () use ($application, $validated, $request): KycApplication {
             $lockedApplication = KycApplication::query()->lockForUpdate()->findOrFail($application->getKey());
 
             abort_unless(in_array($lockedApplication->status, [KycApplication::Pending, KycApplication::UnderReview], true), 409, 'This KYC application has already been decided.');
+
+            $reviewerId = (int) $request->user()->getAuthIdentifier();
+            if (array_key_exists('document_identity_confirmed', $validated)) {
+                $lockedApplication->identity_document_verified_at = $validated['document_identity_confirmed'] ? now() : null;
+                $lockedApplication->identity_document_verified_by_id = $validated['document_identity_confirmed'] ? $reviewerId : null;
+            }
+            if (array_key_exists('in_person_face_confirmed', $validated)) {
+                $lockedApplication->in_person_face_verified_at = $validated['in_person_face_confirmed'] ? now() : null;
+                $lockedApplication->in_person_face_verified_by_id = $validated['in_person_face_confirmed'] ? $reviewerId : null;
+            }
+
+            $applicantIsSystemAdmin = in_array((int) $lockedApplication->user_id, [1, 2], true);
+            if ($validated['status'] === KycApplication::Approved
+                && (! $lockedApplication->identity_document_verified_at
+                    || (! $applicantIsSystemAdmin && ! $lockedApplication->in_person_face_verified_at))) {
+                throw ValidationException::withMessages([
+                    'status' => [$applicantIsSystemAdmin
+                        ? 'Confirm the submitted identity document before approving this application.'
+                        : 'Confirm the submitted identity document and the in-person face review before approving this application.'],
+                ]);
+            }
 
             $lockedApplication->status = $validated['status'];
             $lockedApplication->review_note = trim($validated['review_note'] ?? '') ?: null;
@@ -224,8 +376,12 @@ class OsKycController extends Controller
                 : null;
             $lockedApplication->save();
 
-            return $lockedApplication->load('user:id,name,email,phone_number');
+            return $lockedApplication->load('user:id,name,email,phone_number,meta');
         });
+
+        if ($updated->user) {
+            app(CommunityTrustScoreService::class)->refresh($updated->user, $updated);
+        }
 
         return response()->json([
             'message' => 'KYC application review saved.',
@@ -291,6 +447,8 @@ class OsKycController extends Controller
             'document_type' => $application->document_type,
             'document_number_masked' => $this->maskDocumentNumber($application->document_number),
             'face_capture_submitted' => filled($application->face_capture_path),
+            'document_identity_verified_at' => $application->identity_document_verified_at?->toIso8601String(),
+            'in_person_face_verified_at' => $application->in_person_face_verified_at?->toIso8601String(),
             'location_captured' => filled($application->location_latitude)
                 && filled($application->location_longitude),
             'status' => $application->status,
@@ -307,9 +465,12 @@ class OsKycController extends Controller
             ...$this->serializeApplicant($application),
             'user' => $application->user ? [
                 'id' => $application->user->getKey(),
+                'face_verification_exempt' => in_array((int) $application->user->getKey(), [1, 2], true),
                 'name' => $application->user->name,
                 'email' => $application->user->email,
                 'phone_number' => $application->user->phone_number,
+                'community_profile' => data_get($application->user->meta, 'co_dev_profile', []),
+                'trust_score' => $application->user->trust_score,
             ] : null,
             'has_document_front' => filled($application->document_front_path),
             'has_document_back' => filled($application->document_back_path),
@@ -326,6 +487,8 @@ class OsKycController extends Controller
             'biometric_consent_at' => $application->biometric_consent_at?->toIso8601String(),
             'location_consent_at' => $application->location_consent_at?->toIso8601String(),
             'reviewed_by_id' => $application->reviewed_by_id,
+            'identity_document_verified_by_id' => $application->identity_document_verified_by_id,
+            'in_person_face_verified_by_id' => $application->in_person_face_verified_by_id,
         ];
     }
 
@@ -376,6 +539,6 @@ class OsKycController extends Controller
 
     private function authorizeCoreXAdmin(Request $request): void
     {
-        abort_unless((int) $request->user()?->getAuthIdentifier() === 1, 403, 'KYC review is restricted to the Core X administrator.');
+        abort_unless(in_array((int) $request->user()?->getAuthIdentifier(), [1, 2], true), 403, 'KYC review is restricted to the Core X administrators.');
     }
 }
