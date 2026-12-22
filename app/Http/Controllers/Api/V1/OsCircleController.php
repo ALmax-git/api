@@ -11,6 +11,7 @@ use App\Models\KycApplication;
 use App\Models\Message;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -140,7 +141,7 @@ class OsCircleController extends Controller
                 $query->whereHas('user.kycApplications', fn (Builder $kycQuery) => $kycQuery->where('status', KycApplication::Approved));
             })
             ->whereHas('circle', fn (Builder $query) => $query->where('status', 'active'))
-            ->with(['circle' => fn (Builder $query) => $query->with('parent:id,name,slug')->withCount('activeMemberships as members_count')])
+            ->with(['circle' => fn (Relation $query) => $query->with('parent:id,name,slug')->withCount('activeMemberships as members_count')])
             ->orderBy('circle_id')
             ->get();
 
@@ -162,7 +163,7 @@ class OsCircleController extends Controller
         $this->authorizeCoreXAdmin($request);
         $circles = Circle::query()
             ->with('parent:id,name,slug')
-            ->with(['memberships' => fn (Builder $query) => $query->where('status', CircleMembership::Active)->where('role', CircleMembership::Lead)->with('user:id,name,email,phone_number,visibility')])
+            ->with(['memberships' => fn (Relation $query) => $query->where('status', CircleMembership::Active)->where('role', CircleMembership::Lead)->with('user:id,name,email,phone_number,visibility')])
             ->withCount('activeMemberships as members_count')
             ->orderBy('parent_id')
             ->orderBy('name')
