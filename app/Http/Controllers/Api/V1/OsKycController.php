@@ -233,7 +233,7 @@ class OsKycController extends Controller
                 $facePath = $this->storeEncryptedDocument($request->file('face_capture'), $user);
             }
 
-            $application = DB::transaction(function () use ($user, $validated, $frontPath, $backPath, $facePath): KycApplication {
+            $application = DB::transaction(function () use ($user, $validated, $frontPath, $backPath, $facePath, $isSystemAdmin): KycApplication {
                 $lockedUser = User::query()->lockForUpdate()->findOrFail($user->getKey());
                 $latest = $lockedUser->kycApplications()->latest('id')->first();
 
