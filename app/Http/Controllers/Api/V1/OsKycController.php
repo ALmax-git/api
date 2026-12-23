@@ -6,6 +6,7 @@ use App\Enums\UserStatus;
 use App\Http\Controllers\Controller;
 use App\Models\KycApplication;
 use App\Models\User;
+use App\Notifications\CoDevReviewStatusNotification;
 use App\Notifications\KycEmailVerificationNotification;
 use App\Services\CommunityTrustScoreService;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -17,6 +18,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Str;
@@ -51,6 +53,7 @@ class OsKycController extends Controller
                 'requirements' => [
                     'email_verified' => $emailVerified,
                     'phone_present' => $phonePresent,
+                    'phone_verified' => $user->phone_verified_at !== null,
                     'can_submit' => $canSubmit && $emailVerified && $phonePresent,
                     'can_request_pre_approval' => ! $isSystemAdmin
                         && $emailVerified
@@ -75,6 +78,13 @@ class OsKycController extends Controller
     {
         $user = $this->authenticatedUser($request);
         $validated = $request->validate([
+            'phone_number' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:32',
+                Rule::unique('users', 'phone_number')->ignore($user->getKey()),
+            ],
             'bio' => ['sometimes', 'nullable', 'string', 'max:1500'],
             'location' => ['sometimes', 'nullable', 'string', 'max:160'],
             'interests' => ['sometimes', 'array', 'max:12'],
@@ -89,6 +99,12 @@ class OsKycController extends Controller
             'occupation' => ['sometimes', 'nullable', 'string', 'max:160'],
             'visibility' => ['sometimes', Rule::in(['public', 'private', 'protected'])],
         ]);
+
+        $hasPhoneNumberUpdate = array_key_exists('phone_number', $validated);
+        $phoneNumber = $hasPhoneNumberUpdate && filled($validated['phone_number'])
+            ? trim($validated['phone_number'])
+            : null;
+        unset($validated['phone_number']);
 
         $meta = is_array($user->meta) ? $user->meta : [];
         $profile = is_array($meta['co_dev_profile'] ?? null) ? $meta['co_dev_profile'] : [];
@@ -117,6 +133,12 @@ class OsKycController extends Controller
         if (array_key_exists('visibility', $validated)) {
             $userUpdates['visibility'] = $validated['visibility'];
         }
+        if ($hasPhoneNumberUpdate) {
+            $userUpdates['phone_number'] = $phoneNumber;
+            if ($phoneNumber !== $user->phone_number) {
+                $userUpdates['phone_verified_at'] = null;
+            }
+        }
         if (array_key_exists('bio', $validated)) {
             $userUpdates['bio'] = trim((string) $validated['bio']);
             $profile['bio'] = $userUpdates['bio'];
@@ -129,6 +151,8 @@ class OsKycController extends Controller
             'data' => [
                 'community_profile' => $profile,
                 'trust' => $trust,
+                'phone_number' => $user->phone_number,
+                'phone_verified' => $user->phone_verified_at !== null,
             ],
         ]);
     }
@@ -342,10 +366,11 @@ class OsKycController extends Controller
             'in_person_face_confirmed' => ['sometimes', 'boolean'],
         ]);
 
-        $updated = DB::transaction(function () use ($application, $validated, $request): KycApplication {
+        [$updated, $statusChanged] = DB::transaction(function () use ($application, $validated, $request): array {
             $lockedApplication = KycApplication::query()->lockForUpdate()->findOrFail($application->getKey());
 
             abort_unless(in_array($lockedApplication->status, [KycApplication::Pending, KycApplication::UnderReview], true), 409, 'This KYC application has already been decided.');
+            $previousStatus = $lockedApplication->status;
 
             $reviewerId = (int) $request->user()->getAuthIdentifier();
             if (array_key_exists('document_identity_confirmed', $validated)) {
@@ -376,11 +401,25 @@ class OsKycController extends Controller
                 : null;
             $lockedApplication->save();
 
-            return $lockedApplication->load('user:id,name,email,phone_number,meta');
+            return [
+                $lockedApplication->load('user:id,name,email,phone_number,meta'),
+                $previousStatus !== $lockedApplication->status,
+            ];
         });
 
         if ($updated->user) {
             app(CommunityTrustScoreService::class)->refresh($updated->user, $updated);
+            if ($statusChanged && filled($updated->user->email)) {
+                try {
+                    $updated->user->notify(new CoDevReviewStatusNotification('identity', $updated->status));
+                } catch (Throwable $exception) {
+                    Log::warning('Co Dev identity review notification could not be sent.', [
+                        'application_id' => $updated->getKey(),
+                        'user_id' => $updated->user_id,
+                        'exception' => $exception->getMessage(),
+                    ]);
+                }
+            }
         }
 
         return response()->json([

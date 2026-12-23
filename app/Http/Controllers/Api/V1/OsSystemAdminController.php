@@ -11,6 +11,7 @@ use App\Models\Domain;
 use App\Models\License;
 use App\Models\User;
 use App\Models\XDeveloper;
+use App\Notifications\CoDevReviewStatusNotification;
 use BackedEnum;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -18,8 +19,10 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Throwable;
 
 class OsSystemAdminController extends Controller
 {
@@ -170,6 +173,17 @@ class OsSystemAdminController extends Controller
 
             return $lockedUser;
         });
+
+        if (filled($updatedUser->email)) {
+            try {
+                $updatedUser->notify(new CoDevReviewStatusNotification('community', $validated['status']));
+            } catch (Throwable $exception) {
+                Log::warning('Co Dev community pre-approval notification could not be sent.', [
+                    'user_id' => $updatedUser->getKey(),
+                    'exception' => $exception->getMessage(),
+                ]);
+            }
+        }
 
         return response()->json([
             'message' => 'Community pre-KYC review saved.',
