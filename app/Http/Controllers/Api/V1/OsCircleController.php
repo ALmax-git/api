@@ -438,10 +438,11 @@ class OsCircleController extends Controller
             'status' => ['sometimes', Rule::in([CircleMembership::Requested, CircleMembership::Active, CircleMembership::Invited, CircleMembership::Denied, 'suspended', 'left'])],
             'review_note' => ['nullable', 'string', 'max:1000', 'required_if:status,'.CircleMembership::Denied.',suspended'],
         ]);
-        if (($validated['status'] ?? null) === CircleMembership::Active) {
+        if (($validated['status'] ?? null) === CircleMembership::Active
+            || ($validated['role'] ?? null) === CircleMembership::Lead) {
             $memberUser = $membership->user()->firstOrFail();
-            abort_unless($memberUser->status?->value === UserStatus::ACTIVE->value, 422, 'Activate the member’s Core X account before activating circle membership.');
-            abort_unless($this->userHasApprovedKyc($memberUser), 422, 'Approve the member’s Co Dev KYC application before reactivating them.');
+            abort_unless($memberUser->status?->value === UserStatus::ACTIVE->value, 422, 'Activate the member’s Core X account before assigning circle membership or leadership.');
+            abort_unless($this->userHasApprovedKyc($memberUser), 422, 'Approve the member’s Co Dev identity review before assigning circle membership or leadership.');
         }
 
         DB::transaction(function () use ($request, $circle, $membership, $validated): void {
@@ -489,7 +490,9 @@ class OsCircleController extends Controller
             if (($validated['status'] ?? null) === CircleMembership::Active && $lockedMembership->joined_at === null) {
                 $lockedMembership->joined_at = now();
             }
-            if (($validated['status'] ?? null) !== CircleMembership::Active && $lockedMembership->role === CircleMembership::Lead) {
+            if (array_key_exists('status', $validated)
+                && $validated['status'] !== CircleMembership::Active
+                && $lockedMembership->role === CircleMembership::Lead) {
                 $lockedMembership->role = CircleMembership::Member;
             }
             $lockedMembership->save();
