@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\WalletStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
 use App\Models\User;
@@ -30,8 +31,17 @@ class OsWalletController extends Controller
         abort_unless($user instanceof User, 401);
 
         try {
-            $wallet = $walletAssets->activeUserWallet($user);
+            $wallet = $walletAssets->activeUserWallet($user) ?? $user->wallet;
         } catch (DomainException) {
+            $wallet = $user->wallets()
+                ->where('is_default', true)
+                ->where('is_active', true)
+                ->where('status', WalletStatus::ACTIVE->value)
+                ->orderBy('id')
+                ->first();
+        }
+
+        if ($wallet === null) {
             return response()->json([
                 'success' => false,
                 'message' => 'An active personal wallet is required to view wallet balances.',

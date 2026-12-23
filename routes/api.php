@@ -123,6 +123,12 @@ Route::prefix('v1/')->group(function () {
             Route::put('circles/{circle}', [OsCircleController::class, 'update'])->whereNumber('circle')->middleware('throttle:30,1');
             Route::get('circles/{circle}/members', [OsCircleController::class, 'members'])->whereNumber('circle');
             Route::post('circles/{circle}/members', [OsCircleController::class, 'addMember'])->whereNumber('circle')->middleware('throttle:30,1');
+            Route::post('circles/{circle}/subcircles', [OsCircleController::class, 'storeSubcircle'])
+                ->whereNumber('circle')
+                ->middleware('throttle:20,1');
+            Route::post('circles/{circle}/members/bulk-remove', [OsCircleController::class, 'bulkRemoveMembers'])
+                ->whereNumber('circle')
+                ->middleware('throttle:20,1');
             Route::put('circles/{circle}/members/{membership}', [OsCircleController::class, 'updateMember'])
                 ->whereNumber('circle')
                 ->whereNumber('membership')
@@ -196,6 +202,11 @@ Route::prefix('v1/')->group(function () {
                 Route::post('pre-approval', [OsKycController::class, 'requestCommunityPreApproval'])->middleware('throttle:5,1');
                 Route::get('circles', [OsCircleController::class, 'explore'])->middleware('throttle:60,1');
                 Route::post('circles/{circle}/join-requests', [OsCircleController::class, 'requestToJoin'])->whereNumber('circle')->middleware('throttle:10,1');
+                Route::get('network', [OsConnectController::class, 'networkSettings'])->middleware('throttle:60,1');
+                Route::put('network', [OsConnectController::class, 'setNetworkMode'])->middleware('throttle:20,1');
+                Route::get('contacts', [OsConnectController::class, 'contacts'])->middleware('throttle:60,1');
+                Route::post('contacts', [OsConnectController::class, 'addContact'])->middleware('throttle:30,1');
+                Route::delete('contacts/{contact}', [OsConnectController::class, 'removeContact'])->middleware('throttle:30,1');
                 Route::post('/', [OsKycController::class, 'store'])->middleware('throttle:3,60');
             });
 

@@ -135,6 +135,19 @@ class OsConnectController extends Controller
         return response()->json(['data' => ['mode' => $validated['mode']]]);
     }
 
+    public function networkSettings(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        return response()->json([
+            'data' => [
+                'mode' => $this->networkMode($user),
+                'private_available' => $this->hasClientAccess($user),
+            ],
+        ]);
+    }
+
     public function heartbeat(Request $request): JsonResponse
     {
         /** @var User $user */
