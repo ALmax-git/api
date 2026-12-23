@@ -197,7 +197,7 @@ Route::prefix('v1/')->group(function () {
             ->middleware(EnsureXAppInstalled::class . ':com.almaxcloud.corex')
             ->group(function (): void {
                 Route::get('/', [OsKycController::class, 'show'])->middleware('throttle:60,1');
-                Route::post('email-verification', [OsKycController::class, 'sendEmailVerification'])->middleware('throttle:3,60');
+                Route::post('email-verification', [OsKycController::class, 'sendEmailVerification'])->middleware('throttle:30,60');
                 Route::put('profile', [OsKycController::class, 'updateCommunityProfile'])->middleware('throttle:30,1');
                 Route::post('pre-approval', [OsKycController::class, 'requestCommunityPreApproval'])->middleware('throttle:5,1');
                 Route::get('circles', [OsCircleController::class, 'explore'])->middleware('throttle:60,1');
