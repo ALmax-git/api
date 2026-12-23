@@ -159,7 +159,7 @@ Route::prefix('v1/')->group(function () {
         });
 
         Route::prefix('os/developer')
-            ->middleware(EnsureXAppInstalled::class . ':com.almaxcloud.xdev')
+            ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.xdev')
             ->group(function () {
                 Route::get('/', [OsAppController::class, 'developer']);
                 Route::post('/', [OsAppController::class, 'saveDeveloper'])->middleware('throttle:30,1');
@@ -182,7 +182,7 @@ Route::prefix('v1/')->group(function () {
             });
 
         Route::prefix('os/wallet')
-            ->middleware(EnsureXAppInstalled::class . ':com.almaxcloud.corex')
+            ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')
             ->group(function (): void {
                 Route::get('/', [OsWalletController::class, 'index'])->middleware('throttle:60,1');
                 Route::get('transactions', [OsWalletController::class, 'transactions'])->middleware('throttle:60,1');
@@ -194,7 +194,7 @@ Route::prefix('v1/')->group(function () {
             });
 
         Route::prefix('os/kyc')
-            ->middleware(EnsureXAppInstalled::class . ':com.almaxcloud.corex')
+            ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')
             ->group(function (): void {
                 Route::get('/', [OsKycController::class, 'show'])->middleware('throttle:60,1');
                 Route::post('email-verification', [OsKycController::class, 'sendEmailVerification'])->middleware('throttle:30,60');
@@ -211,7 +211,7 @@ Route::prefix('v1/')->group(function () {
             });
 
         Route::prefix('os/account/addresses')
-            ->middleware(EnsureXAppInstalled::class . ':com.almaxcloud.corex')
+            ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')
             ->group(function (): void {
                 Route::get('/', [OsAccountAddressController::class, 'index'])->middleware('throttle:60,1');
                 Route::post('/', [OsAccountAddressController::class, 'store'])->middleware('throttle:30,1');
@@ -220,7 +220,7 @@ Route::prefix('v1/')->group(function () {
                 Route::delete('{address}', [OsAccountAddressController::class, 'destroy'])->whereNumber('address')->middleware('throttle:30,1');
             });
 
-        Route::middleware(EnsureXAppInstalled::class . ':com.almaxcloud.corex')->group(function () {
+        Route::middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')->group(function () {
             Route::get('os/setup', [SetupController::class, 'index']);
             Route::post('os/setup/clients', [SetupController::class, 'storeClient']);
             Route::post('os/setup/client/switch', [SetupController::class, 'switchClient']);
@@ -231,7 +231,7 @@ Route::prefix('v1/')->group(function () {
         Route::prefix('os/connect')->middleware([
             // EnsureTokenIsValid::class,
             EnsureXConnectLicense::class,
-            EnsureXAppInstalled::class . ':com.almaxcloud.xconnect',
+            EnsureXAppInstalled::class.':com.almaxcloud.xconnect',
             'throttle:xconnect-api',
         ])->group(function () {
             Route::get('bootstrap', [OsConnectController::class, 'bootstrap']);
@@ -269,7 +269,7 @@ Route::prefix('v1/')->group(function () {
             Route::post('calls/{callId}/signals', [OsConnectController::class, 'sendCallSignal'])->middleware('throttle:xconnect-call-signals');
         });
 
-        Route::middleware(EnsureXAppInstalled::class . ':com.almaxcloud.files')->group(function () {
+        Route::middleware(EnsureXAppInstalled::class.':com.almaxcloud.files')->group(function () {
             Route::get('os/files', [OsFileSystemController::class, 'index']);
             Route::get('os/folders', [OsFileSystemController::class, 'folders']);
             Route::get('os/trash', [OsFileSystemController::class, 'trash']);
@@ -286,7 +286,7 @@ Route::prefix('v1/')->group(function () {
             Route::delete('os/trash/{item}', [OsFileSystemController::class, 'purge']);
         });
 
-        Route::prefix('os/store')->middleware(EnsureXAppInstalled::class . ':com.almaxcloud.xstore')->group(function () {
+        Route::prefix('os/store')->middleware(EnsureXAppInstalled::class.':com.almaxcloud.xstore')->group(function () {
             Route::get('bootstrap', [OsStoreController::class, 'bootstrap']);
             Route::get('analytics', [OsStoreController::class, 'analytics']);
             Route::get('cart', [OsStoreCartController::class, 'index'])->middleware('throttle:60,1');
@@ -316,7 +316,7 @@ Route::prefix('v1/')->group(function () {
             Route::post('expenditures/{journal}/amend', [OsStoreController::class, 'amendExpenditure'])->middleware('throttle:30,1');
         });
 
-        Route::prefix('os/parser')->middleware(EnsureXAppInstalled::class . ':com.almaxcloud.corex')->group(function () {
+        Route::prefix('os/parser')->middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')->group(function () {
             Route::post('resolve', [OsReferenceController::class, 'resolve'])->middleware('throttle:120,1');
         });
 
@@ -366,7 +366,7 @@ Route::prefix('v1/')->group(function () {
         Route::post('client/store/devices/toggle/{device_id}/{payload_id}', [BotNetController::class, 'toggle_payload']);
 
         Route::get('auth/verify', [AuthController::class, 'verifyToken']); // Quick ping for X-POS connection checks
-        Route::get('auth/devices', [AuitemsthController::class, 'activeDevices']);
+        Route::get('auth/devices', [AuthController::class, 'activeDevices']);
         Route::post('auth/logout', [AuthController::class, 'logout']);
         Route::delete('auth/devices/{tokenId}', [AuthController::class, 'revokeDevice']);
         Route::post('auth/logout-all', [AuthController::class, 'logoutAll']);

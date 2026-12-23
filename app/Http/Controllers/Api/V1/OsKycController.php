@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Enums\UserStatus;
 use App\Http\Controllers\Controller;
+use App\Models\CircleMembership;
 use App\Models\KycApplication;
 use App\Models\User;
+use App\Notifications\CircleMembershipActivatedNotification;
 use App\Notifications\CoDevReviewStatusNotification;
 use App\Notifications\KycEmailVerificationNotification;
 use App\Services\CommunityTrustScoreService;
@@ -13,6 +15,7 @@ use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -366,7 +369,7 @@ class OsKycController extends Controller
             'in_person_face_confirmed' => ['sometimes', 'boolean'],
         ]);
 
-        [$updated, $statusChanged] = DB::transaction(function () use ($application, $validated, $request): array {
+        [$updated, $statusChanged, $activatedCircleMembershipIds] = DB::transaction(function () use ($application, $validated, $request): array {
             $lockedApplication = KycApplication::query()->lockForUpdate()->findOrFail($application->getKey());
 
             abort_unless(in_array($lockedApplication->status, [KycApplication::Pending, KycApplication::UnderReview], true), 409, 'This KYC application has already been decided.');
@@ -401,9 +404,35 @@ class OsKycController extends Controller
                 : null;
             $lockedApplication->save();
 
+            $activatedMembershipIds = [];
+            if ($validated['status'] === KycApplication::Approved) {
+                $applicant = User::query()->lockForUpdate()->findOrFail($lockedApplication->user_id);
+                if ($applicant->status?->value === UserStatus::ACTIVE->value) {
+                    $invitations = CircleMembership::query()
+                        ->where('user_id', $applicant->getKey())
+                        ->where('status', CircleMembership::Invited)
+                        ->whereHas('circle', fn (Builder $query): Builder => $query->where('status', 'active'))
+                        ->lockForUpdate()
+                        ->get();
+                    $activationTime = now();
+
+                    foreach ($invitations as $invitation) {
+                        $invitation->forceFill([
+                            'status' => CircleMembership::Active,
+                            'reviewed_by_id' => $reviewerId,
+                            'reviewed_at' => $activationTime,
+                            'joined_at' => $activationTime,
+                            'review_note' => null,
+                        ])->save();
+                        $activatedMembershipIds[] = $invitation->getKey();
+                    }
+                }
+            }
+
             return [
                 $lockedApplication->load('user:id,name,email,phone_number,meta'),
                 $previousStatus !== $lockedApplication->status,
+                $activatedMembershipIds,
             ];
         });
 
@@ -422,9 +451,67 @@ class OsKycController extends Controller
             }
         }
 
+        if ($activatedCircleMembershipIds !== []) {
+            try {
+                $activatedMemberships = CircleMembership::query()
+                    ->whereKey($activatedCircleMembershipIds)
+                    ->with([
+                        'user:id,name,email',
+                        'circle:id,name',
+                        'circle.memberships' => fn (Relation $query) => $query
+                            ->where('status', CircleMembership::Active)
+                            ->where('role', CircleMembership::Lead)
+                            ->with('user:id,name,email'),
+                    ])
+                    ->get();
+
+                foreach ($activatedMemberships as $membership) {
+                    $circleName = (string) $membership->circle?->name;
+                    $memberName = (string) ($membership->user?->name ?: 'A Core X member');
+                    if (filled($membership->user?->email)) {
+                        try {
+                            $membership->user->notify(new CircleMembershipActivatedNotification($circleName, $memberName));
+                        } catch (Throwable $exception) {
+                            Log::warning('Co Dev circle member notification could not be sent.', [
+                                'membership_id' => $membership->getKey(),
+                                'user_id' => $membership->user_id,
+                                'exception' => $exception->getMessage(),
+                            ]);
+                        }
+                    }
+
+                    foreach ($membership->circle?->memberships ?? [] as $leadMembership) {
+                        $lead = $leadMembership->user;
+                        if (! $lead || (int) $lead->getKey() === (int) $membership->user_id || blank($lead->email)) {
+                            continue;
+                        }
+
+                        try {
+                            $lead->notify(new CircleMembershipActivatedNotification($circleName, $memberName, true));
+                        } catch (Throwable $exception) {
+                            Log::warning('Co Dev circle lead notification could not be sent.', [
+                                'membership_id' => $membership->getKey(),
+                                'user_id' => $lead->getKey(),
+                                'exception' => $exception->getMessage(),
+                            ]);
+                        }
+                    }
+                }
+            } catch (Throwable $exception) {
+                Log::warning('Co Dev circle invitations were activated but notifications could not be prepared.', [
+                    'application_id' => $updated->getKey(),
+                    'user_id' => $updated->user_id,
+                    'exception' => $exception->getMessage(),
+                ]);
+            }
+        }
+
         return response()->json([
             'message' => 'KYC application review saved.',
-            'data' => ['application' => $this->serializeForReview($updated)],
+            'data' => [
+                'application' => $this->serializeForReview($updated),
+                'activated_circle_invitations' => count($activatedCircleMembershipIds),
+            ],
         ]);
     }
 

@@ -289,15 +289,16 @@ class OsCircleController extends Controller
         $this->authorizeCoreXAdmin($request);
         $validated = $request->validate(['user_identifier' => ['required', 'string', 'max:160']]);
         $user = $this->resolveUser($validated['user_identifier']);
-        $canActivateMembership = $user->status?->value === UserStatus::ACTIVE->value
-            && $this->userHasApprovedKyc($user);
-        $membership = DB::transaction(function () use ($request, $circle, $user, $canActivateMembership): CircleMembership {
+        $membership = DB::transaction(function () use ($request, $circle, $user): CircleMembership {
             $lockedCircle = Circle::query()->lockForUpdate()->findOrFail($circle->getKey());
             abort_unless($lockedCircle->status === 'active', 422, 'Members can only be added to an active circle.');
+            $lockedUser = User::query()->lockForUpdate()->findOrFail($user->getKey());
+            $canActivateMembership = $lockedUser->status?->value === UserStatus::ACTIVE->value
+                && $this->userHasApprovedKyc($lockedUser);
 
             $membership = CircleMembership::query()
                 ->where('circle_id', $lockedCircle->getKey())
-                ->where('user_id', $user->getKey())
+                ->where('user_id', $lockedUser->getKey())
                 ->lockForUpdate()
                 ->first();
 
@@ -307,7 +308,7 @@ class OsCircleController extends Controller
 
             $membership ??= new CircleMembership([
                 'circle_id' => $lockedCircle->getKey(),
-                'user_id' => $user->getKey(),
+                'user_id' => $lockedUser->getKey(),
             ]);
             $now = now();
             $membership->fill([
