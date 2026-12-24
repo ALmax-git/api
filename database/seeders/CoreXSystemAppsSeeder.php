@@ -89,7 +89,17 @@ class CoreXSystemAppsSeeder extends Seeder
             ],
             'com.almaxcloud.calendar' => [
                 'title' => 'Calendar',
-                'description' => 'View and manage calendar events associated with your Core X account and workspace.',
+                'description' => 'View account and workspace events, add personal or shared events, and see due tasks in a month calendar.',
+                'install_price_minor' => 0,
+            ],
+            'com.almaxcloud.tasks' => [
+                'title' => 'Tasks',
+                'description' => 'Create and manage personal or workspace tasks with due dates, priorities, and completion status.',
+                'install_price_minor' => 0,
+            ],
+            'com.almaxcloud.calculator' => [
+                'title' => 'Calculator',
+                'description' => 'Use standard calculations and vendor pricing tools for quantity, discounts, VAT, and margin.',
                 'install_price_minor' => 0,
             ],
             'com.almaxcloud.photos' => [

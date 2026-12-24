@@ -649,7 +649,10 @@ class OsFileSystemController extends Controller
     private function isEditableText(FileSystemItem $item): bool
     {
         return (int) $item->size <= 1048576
-            && in_array(Str::lower(pathinfo($item->name, PATHINFO_EXTENSION)), ['txt', 'md', 'csv', 'json'], true);
+            && in_array(Str::lower(pathinfo($item->name, PATHINFO_EXTENSION)), [
+                'txt', 'md', 'csv', 'json', 'log', 'xml', 'yaml', 'yml', 'ini', 'toml',
+                'html', 'css', 'js', 'ts', 'php', 'py', 'sh', 'sql',
+            ], true);
     }
 
     private function ensureNotDescendant(FileSystemItem $item, FileSystemItem $targetParent): void
