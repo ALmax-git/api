@@ -47,4 +47,9 @@ class XDeveloper extends Model
     {
         return $this->hasMany(XApp::class, 'developer_id');
     }
+
+    public function members(): HasMany
+    {
+        return $this->hasMany(XDeveloperMember::class, 'x_developer_id');
+    }
 }

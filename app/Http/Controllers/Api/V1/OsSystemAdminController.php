@@ -10,6 +10,7 @@ use App\Models\Client;
 use App\Models\Domain;
 use App\Models\License;
 use App\Models\User;
+use App\Models\XApp;
 use App\Models\XDeveloper;
 use App\Notifications\CoDevReviewStatusNotification;
 use BackedEnum;
@@ -455,6 +456,72 @@ class OsSystemAdminController extends Controller
         ]);
     }
 
+    public function apps(Request $request): JsonResponse
+    {
+        $this->authorizeSystemAdmin($request);
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', Rule::in(['draft', 'in_review', 'published', 'suspended', 'deprecated'])],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $query = XApp::query()
+            ->with(['developer.user:id,name,email', 'activePolicy'])
+            ->where('is_system', false)
+            ->whereNotNull('developer_id');
+
+        if (filled($validated['search'] ?? null)) {
+            $search = trim($validated['search']);
+            $query->where(function (Builder $appQuery) use ($search): void {
+                $appQuery->where('name', 'like', "%{$search}%")
+                    ->orWhere('tagline', 'like', "%{$search}%")
+                    ->orWhereHas('developer', fn (Builder $developerQuery) => $developerQuery->where('name', 'like', "%{$search}%"));
+            });
+        }
+
+        if (filled($validated['status'] ?? null)) {
+            $query->where('status', $validated['status']);
+        }
+
+        $apps = $query->orderByDesc('id')->paginate($validated['per_page'] ?? self::PageSize);
+
+        return response()->json([
+            'data' => [
+                'apps' => $apps->getCollection()->map(fn (XApp $app): array => $this->serializeDeveloperApp($app))->values(),
+                'pagination' => $this->paginationData($apps),
+            ],
+        ]);
+    }
+
+    public function updateApp(Request $request, XApp $app): JsonResponse
+    {
+        $this->authorizeSystemAdmin($request);
+        abort_if($app->is_system, 403, 'System app status is managed through system release controls.');
+        $validated = $request->validate([
+            'status' => ['required', Rule::in(['draft', 'in_review', 'published', 'suspended', 'deprecated'])],
+        ]);
+
+        if ($validated['status'] === 'published') {
+            abort_unless($app->app_type === 'web', 422, 'Only web apps can be published to Apt until native package delivery is available.');
+            abort_unless($app->activePolicy()->exists(), 422, 'Publish an active consent policy before approving this app.');
+            abort_unless(
+                $app->developer()->where('status', UserStatus::ACTIVE->value)->exists(),
+                422,
+                'Activate the developer account before publishing its app.',
+            );
+        }
+
+        $app->status = $validated['status'];
+        $app->save();
+
+        return response()->json([
+            'data' => [
+                'app' => $this->serializeDeveloperApp($app->fresh(['developer.user:id,name,email', 'activePolicy'])),
+            ],
+        ]);
+    }
+
     public function domains(Request $request): JsonResponse
     {
         $this->authorizeSystemAdmin($request);
@@ -613,6 +680,37 @@ class OsSystemAdminController extends Controller
             'client' => $developer->client ? [
                 'id' => $developer->client->id,
                 'name' => $developer->client->name,
+            ] : null,
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function serializeDeveloperApp(XApp $app): array
+    {
+        return [
+            'id' => $app->id,
+            'namespace' => $app->name,
+            'display_name' => $app->tagline ?: Str::headline(Str::afterLast($app->name, '.')),
+            'tagline' => $app->tagline,
+            'description' => $app->description,
+            'app_type' => $app->app_type ?: 'native',
+            'launch_url' => $app->launch_url,
+            'requested_permissions' => $app->requested_permissions ?? [],
+            'status' => $app->status,
+            'requires_consent' => $app->requires_consent,
+            'active_policy' => $app->activePolicy ? [
+                'version' => $app->activePolicy->version,
+                'terms_of_service' => $app->activePolicy->terms_of_service,
+                'privacy_policy' => $app->activePolicy->privacy_policy,
+            ] : null,
+            'developer' => $app->developer ? [
+                'id' => $app->developer->id,
+                'name' => $app->developer->name,
+                'status' => $this->enumValue($app->developer->status),
+                'owner' => $app->developer->user ? [
+                    'name' => $app->developer->user->name,
+                    'email' => $app->developer->user->email,
+                ] : null,
             ] : null,
         ];
     }

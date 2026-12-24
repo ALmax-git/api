@@ -24,6 +24,9 @@ class XApp extends Model
         'is_system',
         'requires_consent',
         'install_price_minor',
+        'app_type',
+        'launch_url',
+        'requested_permissions',
         'status',
     ];
 
@@ -35,6 +38,7 @@ class XApp extends Model
         'is_system' => 'boolean',
         'requires_consent' => 'boolean',
         'install_price_minor' => 'integer',
+        'requested_permissions' => 'array',
     ];
 
     protected static function boot()

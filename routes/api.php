@@ -144,6 +144,8 @@ Route::prefix('v1/')->group(function () {
             Route::post('clients/{client}/licenses', [OsSystemAdminController::class, 'issueClientLicense'])->whereNumber('client')->middleware('throttle:30,1');
             Route::get('developers', [OsSystemAdminController::class, 'developers'])->middleware('throttle:60,1');
             Route::put('developers/{developer}', [OsSystemAdminController::class, 'updateDeveloper'])->whereNumber('developer')->middleware('throttle:30,1');
+            Route::get('apps', [OsSystemAdminController::class, 'apps'])->middleware('throttle:60,1');
+            Route::put('apps/{app}', [OsSystemAdminController::class, 'updateApp'])->whereNumber('app')->middleware('throttle:30,1');
             Route::get('domains', [OsSystemAdminController::class, 'domains'])->middleware('throttle:60,1');
             Route::post('domains', [OsSystemAdminController::class, 'storeDomain'])->middleware('throttle:20,1');
             Route::put('domains/{domain}', [OsSystemAdminController::class, 'updateDomain'])->whereNumber('domain')->middleware('throttle:30,1');
@@ -165,8 +167,15 @@ Route::prefix('v1/')->group(function () {
             ->group(function () {
                 Route::get('/', [OsAppController::class, 'developer']);
                 Route::post('/', [OsAppController::class, 'saveDeveloper'])->middleware('throttle:30,1');
+                Route::post('team', [OsAppController::class, 'addDeveloperTeamMember'])->middleware('throttle:20,1');
+                Route::delete('team/{membershipId}', [OsAppController::class, 'removeDeveloperTeamMember'])
+                    ->whereNumber('membershipId')
+                    ->middleware('throttle:30,1');
                 Route::post('apps', [OsAppController::class, 'storeDeveloperApp'])->middleware('throttle:20,1');
                 Route::put('apps/{appId}', [OsAppController::class, 'updateDeveloperApp'])->whereNumber('appId');
+                Route::post('apps/{appId}/submit', [OsAppController::class, 'submitDeveloperAppForReview'])
+                    ->whereNumber('appId')
+                    ->middleware('throttle:20,1');
                 Route::post('apps/{appId}/policies', [OsAppController::class, 'storeDeveloperAppPolicy'])
                     ->whereNumber('appId')
                     ->middleware('throttle:30,1');

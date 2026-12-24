@@ -21,6 +21,7 @@ class XUserInstallation extends Model
         'purchase_ledger_transaction_id',
         'purchased_at',
         'is_grandfathered',
+        'granted_permissions',
     ];
 
     protected $casts = [
@@ -33,6 +34,7 @@ class XUserInstallation extends Model
         'purchase_ledger_transaction_id' => 'integer',
         'purchased_at' => 'datetime',
         'is_grandfathered' => 'boolean',
+        'granted_permissions' => 'array',
     ];
 
     public function user(): BelongsTo
