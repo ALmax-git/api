@@ -48,4 +48,17 @@ return [
         'turn_shared_secret' => env('XCONNECT_TURN_SHARED_SECRET'),
     ],
 
+    'corex_browser' => [
+        'ticket_secret' => env('COREX_BROWSER_TICKET_SECRET'),
+        'url' => env('COREX_BROWSER_URL'),
+    ],
+
+    'corex_kyc_return_origins' => array_values(array_filter(array_map(
+        static fn (string $origin): string => rtrim(trim($origin), '/'),
+        explode(',', (string) env(
+            'COREX_KYC_RETURN_ORIGINS',
+            'https://app.almaxcloud.com,https://testnet.almaxcloud.net,http://127.0.0.1,http://127.0.0.1:8000,http://localhost,http://localhost:8000,http://[::1],http://[::1]:8000',
+        )),
+    ))),
+
 ];

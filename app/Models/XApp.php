@@ -21,6 +21,7 @@ class XApp extends Model
         'tagline',
         'description',
         'icon_path',
+        'icon_url',
         'is_system',
         'requires_consent',
         'install_price_minor',

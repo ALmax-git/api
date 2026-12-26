@@ -693,6 +693,8 @@ class OsSystemAdminController extends Controller
             'display_name' => $app->tagline ?: Str::headline(Str::afterLast($app->name, '.')),
             'tagline' => $app->tagline,
             'description' => $app->description,
+            'icon' => $app->icon_url ?: $app->icon_path,
+            'icon_url' => $app->icon_url,
             'app_type' => $app->app_type ?: 'native',
             'launch_url' => $app->launch_url,
             'requested_permissions' => $app->requested_permissions ?? [],

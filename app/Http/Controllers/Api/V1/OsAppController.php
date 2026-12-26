@@ -385,6 +385,7 @@ class OsAppController extends Controller
             'name' => $namespace,
             'tagline' => trim($validated['tagline'] ?? '') ?: trim($validated['name']),
             'description' => trim($validated['description']),
+            'icon_url' => $validated['icon_url'] ?? null,
             'category_id' => $validated['category_id'] ?? null,
             'app_type' => $validated['app_type'],
             'launch_url' => $validated['launch_url'] ?? null,
@@ -419,6 +420,7 @@ class OsAppController extends Controller
             'name' => $namespace,
             'tagline' => trim($validated['tagline'] ?? '') ?: trim($validated['name']),
             'description' => trim($validated['description']),
+            'icon_url' => $validated['icon_url'] ?? null,
             'category_id' => $validated['category_id'] ?? null,
             'app_type' => $validated['app_type'],
             'launch_url' => $validated['launch_url'] ?? null,
@@ -598,7 +600,8 @@ class OsAppController extends Controller
             'display_name' => $app->tagline ?: Str::headline(Str::afterLast($app->name, '.')),
             'tagline' => $app->tagline,
             'description' => $app->description,
-            'icon' => $app->icon_path,
+            'icon' => $app->icon_url ?: $app->icon_path,
+            'icon_url' => $app->icon_url,
             'status' => $app->status,
             'is_system' => $app->is_system,
             'app_type' => $app->app_type ?: 'native',
@@ -626,7 +629,8 @@ class OsAppController extends Controller
             'display_name' => $app->tagline ?: Str::headline(Str::afterLast($app->name, '.')),
             'tagline' => $app->tagline,
             'description' => $app->description,
-            'icon' => $app->icon_path,
+            'icon' => $app->icon_url ?: $app->icon_path,
+            'icon_url' => $app->icon_url,
             'app_type' => $app->app_type ?: 'native',
             'launch_url' => $app->app_type === 'web' ? $app->launch_url : null,
             'requested_permissions' => $app->requested_permissions ?? [],
@@ -650,7 +654,7 @@ class OsAppController extends Controller
     private function developerFor(User $user): ?XDeveloper
     {
         return XDeveloper::query()
-            ->where('is_internal', false)
+            // ->where('is_internal', false)
             ->where(function (Builder $query) use ($user): void {
                 $query->where('user_id', $user->id)
                     ->orWhereHas('members', fn (Builder $members) => $members
@@ -715,7 +719,7 @@ class OsAppController extends Controller
         );
     }
 
-    /** @return array{name: string, namespace: string, tagline?: string|null, description: string, category_id?: int|null, app_type: string, launch_url: string|null, requested_permissions: array<int, string>} */
+    /** @return array{name: string, namespace: string, tagline?: string|null, description: string, icon_url?: string|null, category_id?: int|null, app_type: string, launch_url: string|null, requested_permissions: array<int, string>} */
     private function validateDeveloperApp(Request $request, ?XApp $app = null): array
     {
         $request->merge([
@@ -737,6 +741,7 @@ class OsAppController extends Controller
             ],
             'tagline' => ['nullable', 'string', 'max:255'],
             'description' => ['required', 'string', 'max:10000'],
+            'icon_url' => ['nullable', 'url', 'max:2048'],
             'app_type' => ['required', Rule::in(['native', 'web'])],
             'launch_url' => ['required_if:app_type,web', 'nullable', 'url', 'max:2048'],
             'requested_permissions' => ['sometimes', 'array', 'max:6'],
@@ -768,6 +773,24 @@ class OsAppController extends Controller
                     || ! ($scheme === 'https' || ($scheme === 'http' && in_array($host, ['localhost', '127.0.0.1', '::1'], true))),
                 422,
                 'Web app URLs must use a separate HTTPS origin, except for localhost development URLs.',
+            );
+        }
+
+        if (! empty($validated['icon_url'])) {
+            $iconParts = parse_url($validated['icon_url']);
+            abort_unless(
+                is_array($iconParts),
+                422,
+                'The app icon URL is invalid.',
+            );
+            $iconScheme = strtolower((string) ($iconParts['scheme'] ?? ''));
+            $iconHost = strtolower((string) ($iconParts['host'] ?? ''));
+            abort_if(
+                isset($iconParts['user'])
+                    || isset($iconParts['pass'])
+                    || ! ($iconScheme === 'https' || ($iconScheme === 'http' && in_array($iconHost, ['localhost', '127.0.0.1', '::1'], true))),
+                422,
+                'App icon URLs must use HTTPS, except for localhost development URLs.',
             );
         }
 

@@ -30,6 +30,10 @@ class OsCircleController extends Controller
             ->where('visibility', 'public')
             ->where('join_policy', 'request')
             ->with('parent:id,name,slug')
+            ->with(['activeMemberships' => fn (Relation $query) => $query
+                ->where('role', CircleMembership::Lead)
+                ->with('user:id,name,email')
+                ->orderBy('id')])
             ->withCount('activeMemberships as members_count')
             ->orderBy('name')
             ->paginate(24);
@@ -44,6 +48,9 @@ class OsCircleController extends Controller
             'data' => [
                 'circles' => $circles->getCollection()->map(function (Circle $circle) use ($membershipByCircleId, $preKycApproved): array {
                     $serialized = $this->serializeCircle($circle);
+                    $lead = $circle->activeMemberships->first()?->user;
+                    $serialized['lead_name'] = $lead?->name;
+                    $serialized['lead_email'] = $lead?->email;
                     $membership = $membershipByCircleId->get($circle->getKey());
                     $serialized['membership_status'] = $membership?->status;
                     $serialized['request_note'] = $membership?->request_note;

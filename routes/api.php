@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AccountsController;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\CoreXBrowserSessionController;
 use App\Http\Controllers\Api\V1\OAuthApplicationController;
 use App\Http\Controllers\Api\V1\OAuthUserInfoController;
 use App\Http\Controllers\Api\V1\OsAccountAddressController;
@@ -161,6 +162,13 @@ Route::prefix('v1/')->group(function () {
                 ->middleware('throttle:30,1');
             Route::post('consent', [OsAppController::class, 'acceptConsent'])->middleware('throttle:20,1');
         });
+
+        Route::prefix('os/browser')
+            ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')
+            ->group(function (): void {
+                Route::post('session-ticket', [CoreXBrowserSessionController::class, 'ticket'])
+                    ->middleware('throttle:10,1');
+            });
 
         Route::prefix('os/developer')
             ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.xdev')

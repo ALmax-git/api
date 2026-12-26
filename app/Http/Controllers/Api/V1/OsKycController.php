@@ -17,6 +17,7 @@ use Illuminate\Contracts\View\View;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Crypt;
@@ -284,13 +285,22 @@ class OsKycController extends Controller
             ]);
         }
 
+        $validated = $request->validate([
+            'return_url' => ['sometimes', 'nullable', 'string', 'url', 'max:2048'],
+        ]);
+        $returnTo = $this->resolveKycReturnUrl($validated['return_url'] ?? null);
+        $routeParameters = [
+            'user' => $user->getKey(),
+            'hash' => sha1((string) $user->email),
+        ];
+        if ($returnTo !== null) {
+            $routeParameters['return_to'] = $returnTo;
+        }
+
         $relativeVerificationUrl = URL::temporarySignedRoute(
             'api.v1.os.kyc.email.verify',
             now()->addHour(),
-            [
-                'user' => $user->getKey(),
-                'hash' => sha1((string) $user->email),
-            ],
+            $routeParameters,
             absolute: false,
         );
         $verificationUrl = $request->getSchemeAndHttpHost().$relativeVerificationUrl;
@@ -302,13 +312,18 @@ class OsKycController extends Controller
         ]);
     }
 
-    public function verifyEmail(Request $request, User $user): View
+    public function verifyEmail(Request $request, User $user): View|RedirectResponse
     {
         abort_unless(hash_equals(sha1((string) $user->email), (string) $request->route('hash')), 403);
 
         if (blank($user->email_verified_at)) {
             $user->forceFill(['email_verified_at' => now()])->save();
             app(CommunityTrustScoreService::class)->refresh($user);
+        }
+
+        $returnTo = $this->resolveKycReturnUrl($request->query('return_to'));
+        if ($returnTo !== null) {
+            return redirect()->to($returnTo);
         }
 
         return view('kyc.email-verified');
@@ -666,5 +681,46 @@ class OsKycController extends Controller
     private function authorizeCoreXAdmin(Request $request): void
     {
         abort_unless(in_array((int) $request->user()?->getAuthIdentifier(), [1, 2], true), 403, 'KYC review is restricted to the Core X administrators.');
+    }
+
+    private function resolveKycReturnUrl(?string $returnUrl): ?string
+    {
+        if (blank($returnUrl)) {
+            return null;
+        }
+
+        $parts = parse_url($returnUrl);
+        if (! is_array($parts)
+            || ! isset($parts['scheme'], $parts['host'])
+            || isset($parts['user'])
+            || isset($parts['pass'])
+            || ! in_array(strtolower($parts['scheme']), ['http', 'https'], true)) {
+            return null;
+        }
+
+        $host = strtolower(trim($parts['host'], '[]'));
+        if (str_contains($host, ':')) {
+            $host = '['.$host.']';
+        }
+
+        $origin = strtolower($parts['scheme']).'://'.$host;
+        if (isset($parts['port'])) {
+            $origin .= ':'.$parts['port'];
+        }
+
+        $allowedOrigins = config('services.corex_kyc_return_origins', []);
+        if (! is_array($allowedOrigins)) {
+            return null;
+        }
+
+        $allowedOrigins = array_map(
+            static fn (string $allowedOrigin): string => strtolower(rtrim(trim($allowedOrigin), '/')),
+            $allowedOrigins,
+        );
+        if (! in_array($origin, $allowedOrigins, true)) {
+            return null;
+        }
+
+        return $origin.'/kyc?email_verified=1';
     }
 }
