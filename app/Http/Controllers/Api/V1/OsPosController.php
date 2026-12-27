@@ -104,7 +104,7 @@ class OsPosController extends Controller
             'password' => ['required', 'string', 'min:1', 'max:255'],
         ]);
         [$terminal, , $client] = $this->terminalContext($request);
-        $operatorId = get_id($data['user_uuid']);
+        $operatorId = get_id($data['user_uuid'], 'user');
         abort_if($operatorId < 1, 422, 'Select a valid staff account.');
         $operator = User::query()->whereKey($operatorId)->whereNull('deleted_at')->first();
         abort_unless($operator && $this->canOperate($operator, $client), 403, 'This account is not an active staff member of this workspace.');
