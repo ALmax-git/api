@@ -22,6 +22,7 @@ return [
         'X-Requested-With',
         'X-Authorization',
         'X-POS-Terminal',
+        'X-POS-Session',
         'XSource',
         'X-CSRF-TOKEN',
         'X-XSRF-TOKEN',
