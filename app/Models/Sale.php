@@ -17,6 +17,7 @@ class Sale extends Model
         'product_global_key',
         'discount',
         'global_key',
+        'pos_cart_id',
     ];
 
     public function client()

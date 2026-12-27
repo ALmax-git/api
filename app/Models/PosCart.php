@@ -6,7 +6,6 @@ use Illuminate\Database\Eloquent\Model;
 
 class PosCart extends Model
 {
-
     protected $fillable = [
         'client_id',
         'user_id',
@@ -14,10 +13,31 @@ class PosCart extends Model
         'customer_name',
         'customer_phone',
         'customer_email',
+        'pos_terminal_id',
+        'cashier_user_id',
+        'idempotency_key',
+        'status',
+        'total',
+        'cash_amount',
+        'transfer_amount',
+        'currency',
+        'payment_status',
+        'payment_reference',
+        'authorization_url',
+        'receipt_number',
+        'paid_at',
+        'expires_at',
+        'meta',
     ];
 
     protected $casts = [
-        'items' => 'array', // Cast items to an array
+        'items' => 'array',
+        'meta' => 'array',
+        'total' => 'decimal:2',
+        'cash_amount' => 'decimal:2',
+        'transfer_amount' => 'decimal:2',
+        'paid_at' => 'datetime',
+        'expires_at' => 'datetime',
     ];
 
     public function user()

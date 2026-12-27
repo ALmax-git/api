@@ -15,6 +15,27 @@ Broadcast::channel('App.Models.User.{id}', function (User $user, string $id): bo
     return (int) $user->id === (int) $id;
 });
 
+Broadcast::channel('pos.client.{clientUuid}', function (User $user, string $clientUuid): bool {
+    if (! hash_equals('com.almaxcloud.corex', (string) request()->header('XSource'))) {
+        return false;
+    }
+
+    $clientId = get_id($clientUuid);
+    if ($clientId < 1) {
+        return false;
+    }
+
+    $client = Client::query()->whereKey($clientId)->whereNull('deleted_at')->first();
+    $coreX = XApp::query()->where('name', 'com.almaxcloud.corex')->where('is_system', true)->where('status', 'published')->first();
+    $pos = XApp::query()->where('name', 'com.almaxcloud.pos')->where('is_system', true)->where('status', 'published')->first();
+    $hasWorkspaceAccess = $client && ((int) $client->user_id === (int) $user->id
+        || UserClient::query()->where('client_id', $clientId)->where('user_id', $user->id)->whereNull('deleted_at')->exists());
+
+    return $hasWorkspaceAccess
+        && $coreX?->isInstalledAndConsentedByUser($user) === true
+        && $pos?->isInstalledAndConsentedByUser($user) === true;
+});
+
 Broadcast::channel('xconnect.user.{userId}', function (User $user, string $userId): bool {
     if (! hash_equals('com.almaxcloud.corex', (string) request()->header('XSource'))
         || ! hash_equals(make_uuid((int) $user->id, 'user'), $userId)

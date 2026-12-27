@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\V1\OsConnectController;
 use App\Http\Controllers\Api\V1\OsConnectPublicChannelController;
 use App\Http\Controllers\Api\V1\OsFileSystemController;
 use App\Http\Controllers\Api\V1\OsKycController;
+use App\Http\Controllers\Api\V1\OsPosController;
 use App\Http\Controllers\Api\V1\OsReferenceController;
 use App\Http\Controllers\Api\V1\OsStoreCartController;
 use App\Http\Controllers\Api\V1\OsStoreController;
@@ -210,6 +211,22 @@ Route::prefix('v1/')->group(function () {
                 Route::post('transfers', [OsWalletController::class, 'transfer'])->middleware('throttle:30,1');
                 Route::get('airdrop', [OsWalletAirdropController::class, 'index'])->middleware('throttle:60,1');
                 Route::post('airdrop/claim', [OsWalletAirdropController::class, 'claim'])->middleware('throttle:5,1');
+            });
+
+        Route::prefix('os/pos')
+            ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.pos')
+            ->group(function (): void {
+                Route::post('terminals', [OsPosController::class, 'registerTerminal'])->middleware('throttle:10,1');
+                Route::get('operators', [OsPosController::class, 'operators'])->middleware('throttle:60,1');
+                Route::post('operators/session', [OsPosController::class, 'openOperatorSession'])->middleware('throttle:10,1');
+                Route::delete('operators/session', [OsPosController::class, 'closeOperatorSession'])->middleware('throttle:20,1');
+                Route::get('bootstrap', [OsPosController::class, 'bootstrap'])->middleware('throttle:60,1');
+                Route::get('catalog', [OsPosController::class, 'catalog'])->middleware('throttle:120,1');
+                Route::post('sales', [OsPosController::class, 'checkout'])->middleware('throttle:30,1');
+                Route::get('sales', [OsPosController::class, 'history'])->middleware('throttle:60,1');
+                Route::post('sales/{cartId}/payment/initialize', [OsPosController::class, 'retryPayment'])->whereNumber('cartId')->middleware('throttle:20,1');
+                Route::post('sales/{cartId}/payment/verify', [OsPosController::class, 'verifyPayment'])->whereNumber('cartId')->middleware('throttle:30,1');
+                Route::post('sales/{cartId}/cancel', [OsPosController::class, 'cancelSale'])->whereNumber('cartId')->middleware('throttle:20,1');
             });
 
         Route::prefix('os/kyc')
