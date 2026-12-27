@@ -21,6 +21,7 @@ return [
         'Content-Type',
         'X-Requested-With',
         'X-Authorization',
+        'X-POS-Terminal',
         'XSource',
         'X-CSRF-TOKEN',
         'X-XSRF-TOKEN',
