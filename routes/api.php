@@ -222,6 +222,7 @@ Route::prefix('v1/')->group(function () {
                 Route::delete('operators/session', [OsPosController::class, 'closeOperatorSession'])->middleware('throttle:20,1');
                 Route::get('bootstrap', [OsPosController::class, 'bootstrap'])->middleware('throttle:60,1');
                 Route::get('catalog', [OsPosController::class, 'catalog'])->middleware('throttle:120,1');
+                Route::get('products/resolve', [OsPosController::class, 'resolveProduct'])->middleware('throttle:120,1');
                 Route::post('sales', [OsPosController::class, 'checkout'])->middleware('throttle:30,1');
                 Route::get('sales', [OsPosController::class, 'history'])->middleware('throttle:60,1');
                 Route::post('sales/{cartId}/payment/initialize', [OsPosController::class, 'retryPayment'])->whereNumber('cartId')->middleware('throttle:20,1');

@@ -10,6 +10,7 @@ use App\Enums\WalletStatus;
 use App\Events\PosSaleUpdated;
 use App\Http\Controllers\Controller;
 use App\Models\Client;
+use App\Models\Label;
 use App\Models\PosCart;
 use App\Models\Product;
 use App\Models\ProductVariant;
@@ -153,6 +154,42 @@ class OsPosController extends Controller
         ]);
     }
 
+    public function resolveProduct(Request $request): JsonResponse
+    {
+        [$terminal] = $this->operatorSession($request);
+        $data = $request->validate([
+            'p' => ['required', 'string', 'max:32', 'regex:/^#?[a-f0-9]+$/i'],
+            'l' => ['nullable', 'string', 'max:32', 'regex:/^#?[a-f0-9]+$/i'],
+        ]);
+        $productCode = ltrim($data['p'], '#');
+        $productId = ctype_digit($productCode) ? (int) $productCode : get_id($productCode, 'product');
+        abort_if($productId < 1, 404, 'The scanned product code is invalid.');
+
+        $product = Product::query()
+            ->where('client_id', $terminal->client_id)
+            ->whereNull('deleted_at')
+            ->where('status', 'active')
+            ->with(['variants' => fn ($variants) => $variants->whereNull('deleted_at')->orderBy('label')])
+            ->find($productId);
+        abort_unless($product, 404, 'This product is not available in the active workspace.');
+
+        $label = null;
+        if (filled($data['l'] ?? null)) {
+            $labelCode = ltrim($data['l'], '#');
+            $labelId = ctype_digit($labelCode) ? (int) $labelCode : get_id($labelCode, 'label');
+            $label = $labelId > 0
+                ? Label::query()->whereKey($labelId)->where('product_id', $product->id)->first()
+                : null;
+            abort_unless($label, 404, 'The scanned product label does not match this product.');
+        }
+
+        return response()->json([
+            'success' => true,
+            'product' => $this->productData($product),
+            'label' => $label ? ['uuid' => make_uuid((int) $label->id, 'label'), 'variant_id' => $label->variant_id] : null,
+        ]);
+    }
+
     public function checkout(
         Request $request,
         WalletAssetBalanceService $walletAssets,
@@ -204,16 +241,23 @@ class OsPosController extends Controller
                     $quantity = $requestItem['quantity'];
                     $unitMinor = $this->minor($variant?->sale_price ?? $product->sale_price);
                     abort_if($unitMinor < 0, 422, 'The product price is invalid.');
+                    $discountPercent = (float) ($product->discount ?? 0);
+                    abort_if($discountPercent < 0 || $discountPercent > 100, 422, 'The product discount is invalid.');
                     $target = $variant ?? $product;
                     $before = (int) ($target->available_stock ?? 0);
                     $nonStock = (bool) $product->is_non_stock_item;
                     abort_if(! $nonStock && $before < $quantity, 409, 'There is not enough stock to complete this sale.');
-                    $lineMinor = $unitMinor * $quantity;
+                    $grossLineMinor = $unitMinor * $quantity;
+                    $discountMinor = min($grossLineMinor, (int) round($grossLineMinor * $discountPercent / 100, 0, PHP_ROUND_HALF_UP));
+                    $lineMinor = $grossLineMinor - $discountMinor;
                     $pricedItems[] = [
                         'product' => $product,
                         'variant' => $variant,
                         'quantity' => $quantity,
                         'unit_minor' => $unitMinor,
+                        'discount_percent' => $discountPercent,
+                        'gross_minor' => $grossLineMinor,
+                        'discount_minor' => $discountMinor,
                         'line_minor' => $lineMinor,
                         'before' => $before,
                         'after' => $nonStock ? $before : $before - $quantity,
@@ -253,6 +297,9 @@ class OsPosController extends Controller
                         'variant' => $item['variant']?->label,
                         'quantity' => $item['quantity'],
                         'unit_price' => $this->major($item['unit_minor']),
+                        'discount_percent' => $item['discount_percent'],
+                        'discount_amount' => $this->major($item['discount_minor']),
+                        'gross_total' => $this->major($item['gross_minor']),
                         'total' => $this->major($item['line_minor']),
                     ], $pricedItems),
                     'customer_name' => $data['customer_name'] ?? null,
@@ -537,8 +584,10 @@ class OsPosController extends Controller
                 return;
             }
             abort_unless(in_array($locked->status, ['awaiting_transfer', 'draft'], true), 409, 'This sale can no longer be completed.');
-            $items = DB::table('pos_cart_items')->where('pos_cart_id', $locked->id)->lockForUpdate()->get();
-            foreach ($items as $item) {
+            $items = DB::table('pos_cart_items')->where('pos_cart_id', $locked->id)->orderBy('id')->lockForUpdate()->get();
+            $cartSnapshot = is_array($locked->items) ? $locked->items : [];
+            foreach ($items as $index => $item) {
+                $snapshot = is_array($cartSnapshot[$index] ?? null) ? $cartSnapshot[$index] : [];
                 if ($item->stock_entry_id) {
                     StockEntry::query()->whereKey($item->stock_entry_id)->update(['status' => StockStatus::CONFIRMED->value, 'movement_type' => 'pos_sale', 'confirmed_by_id' => $cashier->id, 'confirmed_at' => now(), 'updated_at' => now()]);
                 }
@@ -552,7 +601,7 @@ class OsPosController extends Controller
                 }
                 Sale::query()->firstOrCreate(
                     ['pos_cart_id' => $locked->id, 'product_id' => $item->product_id, 'variant_id' => $item->variant_id],
-                    ['client_id' => $locked->client_id, 'user_id' => $locked->cashier_user_id ?: $cashier->id, 'quantity' => $item->quantity, 'price' => $item->unit_price, 'total' => $item->line_total, 'product_global_key' => $product?->global_key, 'discount' => 0, 'global_key' => 'POS-'.$locked->id.'-'.$item->id],
+                    ['client_id' => $locked->client_id, 'user_id' => $locked->cashier_user_id ?: $cashier->id, 'quantity' => $item->quantity, 'price' => $item->unit_price, 'total' => $item->line_total, 'product_global_key' => $product?->global_key, 'discount' => (float) ($snapshot['discount_amount'] ?? 0), 'global_key' => 'POS-'.$locked->id.'-'.$item->id],
                 );
             }
 
@@ -742,11 +791,18 @@ class OsPosController extends Controller
     private function cartData(PosCart $cart, object $terminal, Client $client): array
     {
         $settlement = is_array($cart->meta['wallet_settlement'] ?? null) ? $cart->meta['wallet_settlement'] : null;
-        $items = DB::table('pos_cart_items')->where('pos_cart_id', $cart->id)->get()->map(fn (object $item): array => [
-            'product_id' => $item->product_id, 'variant_id' => $item->variant_id, 'name' => $item->product_name,
-            'variant' => $item->variant_label, 'sku' => $item->sku, 'quantity' => (int) $item->quantity,
-            'unit_price' => (float) $item->unit_price, 'total' => (float) $item->line_total,
-        ])->values()->all();
+        $cartSnapshot = is_array($cart->items) ? $cart->items : [];
+        $items = DB::table('pos_cart_items')->where('pos_cart_id', $cart->id)->orderBy('id')->get()->map(function (object $item, int $index) use ($cartSnapshot): array {
+            $snapshot = is_array($cartSnapshot[$index] ?? null) ? $cartSnapshot[$index] : [];
+
+            return [
+                'product_id' => $item->product_id, 'variant_id' => $item->variant_id, 'name' => $item->product_name,
+                'variant' => $item->variant_label, 'sku' => $item->sku, 'quantity' => (int) $item->quantity,
+                'unit_price' => (float) $item->unit_price, 'discount_percent' => (float) ($snapshot['discount_percent'] ?? 0),
+                'discount_amount' => (float) ($snapshot['discount_amount'] ?? 0), 'gross_total' => (float) ($snapshot['gross_total'] ?? $item->line_total),
+                'total' => (float) $item->line_total,
+            ];
+        })->values()->all();
 
         return [
             'id' => $cart->id, 'receipt_number' => $cart->receipt_number, 'status' => $cart->status,
@@ -772,7 +828,7 @@ class OsPosController extends Controller
         return [
             'id' => $product->id, 'uuid' => make_uuid((int) $product->id, 'product'), 'sku' => $product->sku,
             'name' => $product->name, 'brand' => $product->brand, 'category_id' => $product->category_id,
-            'sale_price' => (float) $product->sale_price, 'available_stock' => (int) $product->available_stock,
+            'sale_price' => (float) $product->sale_price, 'discount' => (float) ($product->discount ?? 0), 'available_stock' => (int) $product->available_stock,
             'sold' => (int) $product->sold, 'is_non_stock_item' => (bool) $product->is_non_stock_item,
             'variants' => $product->variants->map(fn (ProductVariant $variant): array => [
                 'id' => $variant->id, 'sku' => $variant->sku, 'label' => $variant->label,
