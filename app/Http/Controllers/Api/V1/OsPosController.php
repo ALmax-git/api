@@ -139,7 +139,11 @@ class OsPosController extends Controller
     {
         [$terminal] = $this->operatorSession($request);
         $query = Product::query()->where('client_id', $terminal->client_id)->whereNull('deleted_at')->where('status', 'active')
-            ->with(['variants' => fn ($variants) => $variants->whereNull('deleted_at')->orderBy('label')])->orderBy('name');
+            ->with([
+                'category',
+                'images',
+                'variants' => fn ($variants) => $variants->whereNull('deleted_at')->orderBy('label'),
+            ])->orderBy('name');
         if ($request->filled('q')) {
             $search = trim((string) $request->query('q'));
             $query->where(fn ($products) => $products->where('name', 'like', '%'.$search.'%')->orWhere('sku', 'like', '%'.$search.'%')->orWhere('brand', 'like', '%'.$search.'%'));
@@ -169,7 +173,11 @@ class OsPosController extends Controller
             ->where('client_id', $terminal->client_id)
             ->whereNull('deleted_at')
             ->where('status', 'active')
-            ->with(['variants' => fn ($variants) => $variants->whereNull('deleted_at')->orderBy('label')])
+            ->with([
+                'category',
+                'images',
+                'variants' => fn ($variants) => $variants->whereNull('deleted_at')->orderBy('label'),
+            ])
             ->find($productId);
         abort_unless($product, 404, 'This product is not available in the active workspace.');
 
@@ -202,6 +210,7 @@ class OsPosController extends Controller
             'items.*.product_id' => ['required', 'integer', 'min:1'],
             'items.*.variant_id' => ['nullable', 'integer', 'min:1'],
             'items.*.quantity' => ['required', 'integer', 'min:1', 'max:100000'],
+            'items.*.manual_discount_amount' => ['nullable', 'numeric', 'min:0', 'max:999999999.99', 'regex:/^\d+(?:\.\d{1,2})?$/D'],
             'payment_method' => ['required', 'in:cash,transfer,split'],
             'cash_amount' => ['required', 'numeric', 'min:0', 'max:999999999.99', 'regex:/^\d+(?:\.\d{1,2})?$/D'],
             'transfer_amount' => ['required', 'numeric', 'min:0', 'max:999999999.99', 'regex:/^\d+(?:\.\d{1,2})?$/D'],
@@ -248,7 +257,10 @@ class OsPosController extends Controller
                     $nonStock = (bool) $product->is_non_stock_item;
                     abort_if(! $nonStock && $before < $quantity, 409, 'There is not enough stock to complete this sale.');
                     $grossLineMinor = $unitMinor * $quantity;
-                    $discountMinor = min($grossLineMinor, (int) round($grossLineMinor * $discountPercent / 100, 0, PHP_ROUND_HALF_UP));
+                    $productDiscountMinor = min($grossLineMinor, (int) round($grossLineMinor * $discountPercent / 100, 0, PHP_ROUND_HALF_UP));
+                    $manualDiscountMinor = (int) ($requestItem['manual_discount_minor'] ?? 0);
+                    abort_if($manualDiscountMinor > $grossLineMinor - $productDiscountMinor, 422, 'A manual discount cannot exceed the remaining value of its product line.');
+                    $discountMinor = $productDiscountMinor + $manualDiscountMinor;
                     $lineMinor = $grossLineMinor - $discountMinor;
                     $pricedItems[] = [
                         'product' => $product,
@@ -256,6 +268,7 @@ class OsPosController extends Controller
                         'quantity' => $quantity,
                         'unit_minor' => $unitMinor,
                         'discount_percent' => $discountPercent,
+                        'manual_discount_minor' => $manualDiscountMinor,
                         'gross_minor' => $grossLineMinor,
                         'discount_minor' => $discountMinor,
                         'line_minor' => $lineMinor,
@@ -298,6 +311,7 @@ class OsPosController extends Controller
                         'quantity' => $item['quantity'],
                         'unit_price' => $this->major($item['unit_minor']),
                         'discount_percent' => $item['discount_percent'],
+                        'manual_discount_amount' => $this->major($item['manual_discount_minor']),
                         'discount_amount' => $this->major($item['discount_minor']),
                         'gross_total' => $this->major($item['gross_minor']),
                         'total' => $this->major($item['line_minor']),
@@ -799,6 +813,7 @@ class OsPosController extends Controller
                 'product_id' => $item->product_id, 'variant_id' => $item->variant_id, 'name' => $item->product_name,
                 'variant' => $item->variant_label, 'sku' => $item->sku, 'quantity' => (int) $item->quantity,
                 'unit_price' => (float) $item->unit_price, 'discount_percent' => (float) ($snapshot['discount_percent'] ?? 0),
+                'manual_discount_amount' => (float) ($snapshot['manual_discount_amount'] ?? 0),
                 'discount_amount' => (float) ($snapshot['discount_amount'] ?? 0), 'gross_total' => (float) ($snapshot['gross_total'] ?? $item->line_total),
                 'total' => (float) $item->line_total,
             ];
@@ -828,6 +843,9 @@ class OsPosController extends Controller
         return [
             'id' => $product->id, 'uuid' => make_uuid((int) $product->id, 'product'), 'sku' => $product->sku,
             'name' => $product->name, 'brand' => $product->brand, 'category_id' => $product->category_id,
+            'category_name' => $product->category?->name,
+            'sub_title' => $product->sub_title,
+            'image_url' => $product->images->first()?->storage_path,
             'sale_price' => (float) $product->sale_price, 'discount' => (float) ($product->discount ?? 0), 'available_stock' => (int) $product->available_stock,
             'sold' => (int) $product->sold, 'is_non_stock_item' => (bool) $product->is_non_stock_item,
             'variants' => $product->variants->map(fn (ProductVariant $variant): array => [
@@ -886,8 +904,14 @@ class OsPosController extends Controller
             $key = $productId.':'.($variantId ?? 'base');
             if (isset($normalized[$key])) {
                 $normalized[$key]['quantity'] += (int) $item['quantity'];
+                $normalized[$key]['manual_discount_minor'] += $this->minor($item['manual_discount_amount'] ?? 0);
             } else {
-                $normalized[$key] = ['product_id' => $productId, 'variant_id' => $variantId, 'quantity' => (int) $item['quantity']];
+                $normalized[$key] = [
+                    'product_id' => $productId,
+                    'variant_id' => $variantId,
+                    'quantity' => (int) $item['quantity'],
+                    'manual_discount_minor' => $this->minor($item['manual_discount_amount'] ?? 0),
+                ];
             }
         }
 
