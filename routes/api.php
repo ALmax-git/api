@@ -11,6 +11,8 @@ use App\Http\Controllers\Api\V1\OsCalendarController;
 use App\Http\Controllers\Api\V1\OsCircleController;
 use App\Http\Controllers\Api\V1\OsConnectController;
 use App\Http\Controllers\Api\V1\OsConnectPublicChannelController;
+use App\Http\Controllers\Api\V1\OsFileMountController;
+use App\Http\Controllers\Api\V1\OsFileShareLinkController;
 use App\Http\Controllers\Api\V1\OsFileSystemController;
 use App\Http\Controllers\Api\V1\OsKycController;
 use App\Http\Controllers\Api\V1\OsPosController;
@@ -100,6 +102,12 @@ Route::prefix('v1/')->group(function () {
         ->where('hash', '[a-f0-9]{40}')
         ->middleware(['signed:relative', 'throttle:30,1'])
         ->name('api.v1.os.kyc.email.verify');
+
+    Route::get('os/files/share/{token}', [OsFileShareLinkController::class, 'download'])
+        ->where('token', '[A-Za-z0-9]{64}')
+        ->middleware('throttle:30,1')
+        ->withoutMiddleware(['auth:sanctum', EnsureTokenIsValid::class])
+        ->name('api.v1.os.files.share.download');
 
     Route::post('products/store/{uuid}/all', [ProductController::class, 'get_my_products']);
 
@@ -307,6 +315,19 @@ Route::prefix('v1/')->group(function () {
         });
 
         Route::middleware(EnsureXAppInstalled::class.':com.almaxcloud.files')->group(function () {
+            Route::get('os/files/mounts', [OsFileMountController::class, 'index']);
+            Route::post('os/files/mounts', [OsFileMountController::class, 'store'])->middleware('throttle:10,1');
+            Route::delete('os/files/mounts/{mount}', [OsFileMountController::class, 'destroy'])->whereNumber('mount');
+            Route::get('os/files/mounts/{mount}/items', [OsFileMountController::class, 'items'])->whereNumber('mount');
+            Route::get('os/files/mounts/{mount}/download', [OsFileMountController::class, 'download'])->whereNumber('mount');
+            Route::post('os/files/mounts/{mount}/upload', [OsFileMountController::class, 'upload'])->whereNumber('mount')->middleware('throttle:30,1');
+            Route::post('os/files/mounts/{mount}/folders', [OsFileMountController::class, 'storeFolder'])->whereNumber('mount')->middleware('throttle:30,1');
+            Route::delete('os/files/mounts/{mount}/item', [OsFileMountController::class, 'destroyItem'])->whereNumber('mount')->middleware('throttle:30,1');
+            Route::put('os/files/mounts/{mount}/item', [OsFileMountController::class, 'renameItem'])->whereNumber('mount')->middleware('throttle:30,1');
+            Route::post('os/files/mounts/{mount}/import', [OsFileMountController::class, 'import'])->whereNumber('mount')->middleware('throttle:30,1');
+            Route::post('os/files/mounts/{mount}/export', [OsFileMountController::class, 'export'])->whereNumber('mount')->middleware('throttle:30,1');
+            Route::post('os/files/{item}/share-links', [OsFileShareLinkController::class, 'store'])->middleware('throttle:20,1');
+            Route::delete('os/files/{item}/share-links', [OsFileShareLinkController::class, 'revoke'])->middleware('throttle:20,1');
             Route::get('os/files', [OsFileSystemController::class, 'index']);
             Route::get('os/folders', [OsFileSystemController::class, 'folders']);
             Route::get('os/trash', [OsFileSystemController::class, 'trash']);
