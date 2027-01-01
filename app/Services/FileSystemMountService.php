@@ -15,6 +15,8 @@ class FileSystemMountService
 {
     private const string DavNamespace = 'DAV:';
 
+    public function __construct(private readonly GoogleDriveService $googleDrive) {}
+
     public function supportsSftp(): bool
     {
         return extension_loaded('ssh2');
@@ -60,16 +62,32 @@ class FileSystemMountService
             return;
         }
 
+        if ($mount->provider === 'google_drive') {
+            $this->googleDrive->probe($mount);
+
+            return;
+        }
+
         $this->sftpConnection($mount);
     }
 
     /** @return array<int, array{id:string,path:string,name:string,type:string,size:int,mime_type:?string,updated_at:?string}> */
     public function list(FileSystemMount $mount, string $path = ''): array
     {
+        return $this->listPage($mount, $path)['items'];
+    }
+
+    /** @return array{items:array<int,array<string,mixed>>,next_page_token:?string} */
+    public function listPage(FileSystemMount $mount, string $path = '', ?string $pageToken = null): array
+    {
         $path = $this->normalizeRelativePath($path);
 
+        if ($mount->provider === 'google_drive') {
+            return $this->googleDrive->list($mount, $path !== '' ? $path : 'root', $pageToken);
+        }
+
         if ($mount->provider === 'sftp') {
-            return $this->listSftp($mount, $path);
+            return ['items' => $this->listSftp($mount, $path), 'next_page_token' => null];
         }
 
         $response = $this->webDavRequest($mount, 'PROPFIND', $this->webDavUrl($mount, $path), [
@@ -147,12 +165,15 @@ class FileSystemMountService
         usort($items, static fn (array $left, array $right): int => ($left['type'] === 'folder' ? 0 : 1) <=> ($right['type'] === 'folder' ? 0 : 1)
             ?: strcasecmp($left['name'], $right['name']));
 
-        return $items;
+        return ['items' => $items, 'next_page_token' => null];
     }
 
     public function download(FileSystemMount $mount, string $path): string
     {
         $path = $this->normalizeRelativePath($path, false);
+        if ($mount->provider === 'google_drive') {
+            return $this->googleDrive->download($mount, $path)['contents'];
+        }
         if ($mount->provider === 'sftp') {
             [$connection, $sftp] = $this->sftpConnection($mount);
             $stream = @fopen($this->sftpUri($sftp, $this->sftpPath($mount, $path)), 'rb');
@@ -176,11 +197,31 @@ class FileSystemMountService
         return $response->body();
     }
 
+    /** @return array{contents:string,name:string,mime_type:string} */
+    public function downloadPackage(FileSystemMount $mount, string $path): array
+    {
+        if ($mount->provider === 'google_drive') {
+            return $this->googleDrive->download($mount, $path);
+        }
+
+        return [
+            'contents' => $this->download($mount, $path),
+            'name' => basename(str_replace('\\', '/', $path)) ?: 'download',
+            'mime_type' => 'application/octet-stream',
+        ];
+    }
+
     public function upload(FileSystemMount $mount, string $path, string $contents): void
     {
         $path = $this->normalizeRelativePath($path, false);
         if (strlen($contents) > 52428800) {
             throw new RuntimeException('Files larger than 50 MB cannot be transferred in this operation.');
+        }
+
+        if ($mount->provider === 'google_drive') {
+            $this->googleDrive->upload($mount, $path, $contents);
+
+            return;
         }
 
         if ($mount->provider === 'sftp') {
@@ -213,6 +254,11 @@ class FileSystemMountService
     public function createDirectory(FileSystemMount $mount, string $path): void
     {
         $path = $this->normalizeRelativePath($path, false);
+        if ($mount->provider === 'google_drive') {
+            $this->googleDrive->createDirectory($mount, trim(dirname($path), '. /'), basename($path));
+
+            return;
+        }
         if ($mount->provider === 'sftp') {
             [$connection, $sftp] = $this->sftpConnection($mount);
             if (! @ssh2_sftp_mkdir($sftp, $this->sftpPath($mount, $path), 0750, false)) {
@@ -228,6 +274,11 @@ class FileSystemMountService
     public function delete(FileSystemMount $mount, string $path): void
     {
         $path = $this->normalizeRelativePath($path, false);
+        if ($mount->provider === 'google_drive') {
+            $this->googleDrive->delete($mount, $path);
+
+            return;
+        }
         if ($mount->provider === 'sftp') {
             [$connection, $sftp] = $this->sftpConnection($mount);
             $stat = @ssh2_sftp_stat($sftp, $this->sftpPath($mount, $path));
@@ -249,6 +300,11 @@ class FileSystemMountService
     {
         $path = $this->normalizeRelativePath($path, false);
         $newName = $this->validateName($newName);
+        if ($mount->provider === 'google_drive') {
+            $this->googleDrive->rename($mount, $path, $newName);
+
+            return $path;
+        }
         $directory = trim(dirname($path), '. /');
         $target = trim($directory.'/'.$newName, '/');
 

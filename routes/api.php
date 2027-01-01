@@ -11,9 +11,11 @@ use App\Http\Controllers\Api\V1\OsCalendarController;
 use App\Http\Controllers\Api\V1\OsCircleController;
 use App\Http\Controllers\Api\V1\OsConnectController;
 use App\Http\Controllers\Api\V1\OsConnectPublicChannelController;
+use App\Http\Controllers\Api\V1\OsCollectorController;
 use App\Http\Controllers\Api\V1\OsFileMountController;
 use App\Http\Controllers\Api\V1\OsFileShareLinkController;
 use App\Http\Controllers\Api\V1\OsFileSystemController;
+use App\Http\Controllers\Api\V1\OsGoogleDriveController;
 use App\Http\Controllers\Api\V1\OsKycController;
 use App\Http\Controllers\Api\V1\OsPosController;
 use App\Http\Controllers\Api\V1\OsReferenceController;
@@ -108,6 +110,11 @@ Route::prefix('v1/')->group(function () {
         ->middleware('throttle:30,1')
         ->withoutMiddleware(['auth:sanctum', EnsureTokenIsValid::class])
         ->name('api.v1.os.files.share.download');
+
+    Route::get('os/files/google/callback', [OsGoogleDriveController::class, 'callback'])
+        ->middleware('throttle:30,1')
+        ->withoutMiddleware(['auth:sanctum', EnsureTokenIsValid::class])
+        ->name('api.v1.os.files.google.callback');
 
     Route::post('products/store/{uuid}/all', [ProductController::class, 'get_my_products']);
 
@@ -317,6 +324,7 @@ Route::prefix('v1/')->group(function () {
         Route::middleware(EnsureXAppInstalled::class.':com.almaxcloud.files')->group(function () {
             Route::get('os/files/mounts', [OsFileMountController::class, 'index']);
             Route::post('os/files/mounts', [OsFileMountController::class, 'store'])->middleware('throttle:10,1');
+            Route::post('os/files/google/authorize', [OsGoogleDriveController::class, 'authorize'])->middleware('throttle:10,1');
             Route::delete('os/files/mounts/{mount}', [OsFileMountController::class, 'destroy'])->whereNumber('mount');
             Route::get('os/files/mounts/{mount}/items', [OsFileMountController::class, 'items'])->whereNumber('mount');
             Route::get('os/files/mounts/{mount}/download', [OsFileMountController::class, 'download'])->whereNumber('mount');
@@ -398,6 +406,22 @@ Route::prefix('v1/')->group(function () {
             Route::get('expenditures', [OsStoreController::class, 'expenditures']);
             Route::post('expenditures', [OsStoreController::class, 'storeExpenditure'])->middleware('throttle:30,1');
             Route::post('expenditures/{journal}/amend', [OsStoreController::class, 'amendExpenditure'])->middleware('throttle:30,1');
+        });
+
+        Route::prefix('os/collector')->middleware(EnsureXAppInstalled::class.':com.almaxcloud.collector')->group(function (): void {
+            Route::get('bootstrap', [OsCollectorController::class, 'bootstrap'])->middleware('throttle:60,1');
+            Route::post('vehicles', [OsCollectorController::class, 'storeVehicle'])->middleware('throttle:30,1');
+            Route::put('vehicles/{vehicle}', [OsCollectorController::class, 'updateVehicle'])->where('vehicle', '[A-Fa-f0-9]+')->middleware('throttle:30,1');
+            Route::post('vehicles/{vehicle}/assignment', [OsCollectorController::class, 'assignDriver'])->where('vehicle', '[A-Fa-f0-9]+')->middleware('throttle:30,1');
+            Route::delete('vehicles/{vehicle}/assignment', [OsCollectorController::class, 'unassignDriver'])->where('vehicle', '[A-Fa-f0-9]+')->middleware('throttle:30,1');
+            Route::post('drivers', [OsCollectorController::class, 'createDriver'])->middleware('throttle:30,1');
+            Route::get('daily', [OsCollectorController::class, 'daily'])->middleware('throttle:60,1');
+            Route::post('daily', [OsCollectorController::class, 'saveDaily'])->middleware('throttle:60,1');
+            Route::get('expenses', [OsCollectorController::class, 'expenses'])->middleware('throttle:60,1');
+            Route::post('expenses', [OsCollectorController::class, 'storeExpense'])->middleware('throttle:30,1');
+            Route::get('expenses/{expense}/receipt', [OsCollectorController::class, 'downloadReceipt'])->whereNumber('expense')->middleware('throttle:30,1');
+            Route::get('reports/monthly', [OsCollectorController::class, 'monthlyReport'])->middleware('throttle:60,1');
+            Route::get('reports/monthly/export', [OsCollectorController::class, 'exportMonthlyReport'])->middleware('throttle:30,1');
         });
 
         Route::prefix('os/parser')->middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')->group(function () {

@@ -21,6 +21,11 @@ class FileSystemMount extends Model
         'public_key',
         'passphrase',
         'host_key_fingerprint',
+        'google_account_id',
+        'google_account_email',
+        'google_access_token',
+        'google_refresh_token',
+        'google_token_expires_at',
         'enabled',
         'last_checked_at',
     ];
@@ -31,6 +36,8 @@ class FileSystemMount extends Model
         'public_key',
         'passphrase',
         'host_key_fingerprint',
+        'google_access_token',
+        'google_refresh_token',
     ];
 
     protected function casts(): array
@@ -40,6 +47,9 @@ class FileSystemMount extends Model
             'private_key' => 'encrypted',
             'public_key' => 'encrypted',
             'passphrase' => 'encrypted',
+            'google_access_token' => 'encrypted',
+            'google_refresh_token' => 'encrypted',
+            'google_token_expires_at' => 'datetime',
             'enabled' => 'boolean',
             'last_checked_at' => 'datetime',
         ];

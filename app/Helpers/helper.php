@@ -1622,6 +1622,10 @@ if (! function_exists('model_constant')) {
             'task' => 29,
             'pos_cart' => 31,
             'contract' => 37,
+            'vehicle' => 43,
+            'collector_assignment' => 47,
+            'collector_remittance' => 53,
+            'collector_expense' => 59,
             default => 1,
         };
     }

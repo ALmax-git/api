@@ -7,6 +7,7 @@ use App\Models\FileSystemItem;
 use App\Models\FileSystemMount;
 use App\Models\User;
 use App\Services\FileSystemMountService;
+use App\Services\GoogleDriveService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +19,10 @@ use Throwable;
 
 class OsFileMountController extends Controller
 {
-    public function __construct(private readonly FileSystemMountService $mounts) {}
+    public function __construct(
+        private readonly FileSystemMountService $mounts,
+        private readonly GoogleDriveService $googleDrive,
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -29,7 +33,10 @@ class OsFileMountController extends Controller
                 ->get()
                 ->map(fn (FileSystemMount $mount): array => $this->serializeMount($mount))
                 ->values(),
-            'capabilities' => ['sftp' => $this->mounts->supportsSftp()],
+            'capabilities' => [
+                'sftp' => $this->mounts->supportsSftp(),
+                'google_drive' => $this->googleDrive->isConfigured(),
+            ],
         ]);
     }
 
@@ -131,11 +138,23 @@ class OsFileMountController extends Controller
 
     public function items(Request $request, int $mount): JsonResponse
     {
-        $validated = $request->validate(['path' => ['nullable', 'string', 'max:2048']]);
+        $validated = $request->validate([
+            'path' => ['nullable', 'string', 'max:2048'],
+            'page_token' => ['nullable', 'string', 'max:2048'],
+        ]);
         $mount = $this->findMount($request, $mount);
 
         try {
-            return response()->json(['data' => $this->mounts->list($mount, (string) ($validated['path'] ?? ''))]);
+            $page = $this->mounts->listPage(
+                $mount,
+                (string) ($validated['path'] ?? ''),
+                $validated['page_token'] ?? null,
+            );
+
+            return response()->json([
+                'data' => $page['items'],
+                'next_page_token' => $page['next_page_token'],
+            ]);
         } catch (Throwable $exception) {
             return $this->mountFailure($exception);
         }
@@ -147,17 +166,15 @@ class OsFileMountController extends Controller
         $mount = $this->findMount($request, $mount);
 
         try {
-            $contents = $this->mounts->download($mount, $validated['path']);
+            $download = $this->mounts->downloadPackage($mount, $validated['path']);
         } catch (Throwable $exception) {
             return $this->mountFailure($exception);
         }
 
-        $name = basename(str_replace('\\', '/', $validated['path'])) ?: 'download';
-
-        return response()->streamDownload(static function () use ($contents): void {
-            echo $contents;
-        }, Str::ascii($name) ?: 'download', [
-            'Content-Type' => 'application/octet-stream',
+        return response()->streamDownload(static function () use ($download): void {
+            echo $download['contents'];
+        }, Str::ascii($download['name']) ?: 'download', [
+            'Content-Type' => $download['mime_type'],
             'X-Content-Type-Options' => 'nosniff',
         ]);
     }
@@ -333,6 +350,7 @@ class OsFileMountController extends Controller
             'endpoint' => $mount->provider === 'webdav' ? $mount->endpoint : null,
             'host' => $mount->provider === 'sftp' ? $mount->host : null,
             'remote_path' => $mount->remote_path,
+            'account_email' => $mount->provider === 'google_drive' ? $mount->google_account_email : null,
             'enabled' => (bool) $mount->enabled,
             'last_checked_at' => $mount->last_checked_at?->toISOString(),
         ];

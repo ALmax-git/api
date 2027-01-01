@@ -137,6 +137,11 @@ class CoreXSystemAppsSeeder extends Seeder
                 'description' => 'Manage products, variants, media, stock, procurement, expenditure, and business inventory analytics for your workspace.',
                 'install_price_minor' => 0,
             ],
+            'com.almaxcloud.collector' => [
+                'title' => 'Collector',
+                'description' => 'Manage a workspace fleet, driver assignments, daily remittance targets and collections, vehicle operating expenses, and monthly financial reports.',
+                'install_price_minor' => 0,
+            ],
             'com.almaxcloud.pos' => [
                 'title' => 'POS Terminal',
                 'description' => 'Run an offline-capable point of sale terminal with cashier sessions, workspace inventory checkout, cash and Paystack tender records, and later sync of queued sales.',
