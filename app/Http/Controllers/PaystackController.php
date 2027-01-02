@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\TransactionStatus;
 use App\Enums\TransactionType;
 use App\Enums\WalletAssetStatus;
+use App\Http\Controllers\Api\V1\OsWalletFundingController;
 use App\Models\Asset;
 use App\Models\Client;
 use App\Models\Transaction;
@@ -12,10 +13,16 @@ use App\Models\TransactionHistory;
 use App\Models\UserClient;
 use App\Models\Wallet;
 use App\Models\WalletAsset;
+use App\Notifications\WalletActivityNotification;
+use App\Services\WalletAmountService;
+use App\Services\WalletAssetBalanceService;
+use App\Services\WalletLedgerService;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -46,16 +53,17 @@ class PaystackController extends Controller
         $hasClientAccess = $wallet->client_id !== null
             && (int) $wallet->client_id === (int) $user->client_id
             && Client::query()
-            ->whereKey($wallet->client_id)
-            ->whereNull('deleted_at')
-            ->where(function (Builder $query) use ($user): void {
-                $query->where('user_id', $user->id)
-                    ->orWhereIn('clients.id', UserClient::query()
-                        ->select('client_id')
-                        ->where('user_id', $user->id)
-                        ->whereNull('deleted_at'));
-            })
-            ->exists();
+                ->whereKey($wallet->client_id)
+                ->whereNull('deleted_at')
+                ->where(function (Builder $query) use ($user): void {
+                    $query->where('user_id', $user->id)
+                        ->orWhereIn('clients.id', UserClient::query()
+                            ->select('client_id')
+                            ->where('user_id', $user->id)
+                            ->where('is_staff', true)
+                            ->whereNull('deleted_at'));
+                })
+                ->exists();
 
         abort_unless($isPersonalWallet || $hasClientAccess, 403, 'You cannot fund this wallet.');
 
@@ -68,7 +76,10 @@ class PaystackController extends Controller
             $callbackRouteParameters['action'] = $action;
         }
 
-        $callbackUrl = route('paystack.paystack_fund_callback', $callbackRouteParameters);
+        $callbackRouteName = $request->boolean('no_redirect')
+            ? 'paystack.paystack_fund_window_callback'
+            : 'paystack.paystack_fund_callback';
+        $callbackUrl = route($callbackRouteName, $callbackRouteParameters);
         $secretKey = config('services.paystack.secret_key');
 
         try {
@@ -117,7 +128,7 @@ class PaystackController extends Controller
             ]);
         });
 
-        if ($request->has('no_redirect')) {
+        if ($request->boolean('no_redirect')) {
             return response()->json([
                 'success' => true,
                 'tx_ref' => $tx_ref,
@@ -223,7 +234,8 @@ class PaystackController extends Controller
             || ! hash_equals((string) $transactionHistory->tx_ref, $verifiedReference)
             || $paidCurrency !== $expectedCurrency
         ) {
-            Log::alert('The verified payment does not match this wallet funding checkout: ' . $transactionHistory->tx_ref, [$paidAmountInKobo, $expectedAmountInKobo]);
+            Log::alert('The verified payment does not match this wallet funding checkout: '.$transactionHistory->tx_ref, [$paidAmountInKobo, $expectedAmountInKobo]);
+
             return response()->json([
                 'success' => false,
                 'status' => $data['status'] ?? null,
@@ -231,7 +243,108 @@ class PaystackController extends Controller
             ], 422);
         }
 
-        return $this->processSuccessfulPayment($transactionHistory, $expectedAmountInKobo / 100);
+        $settlement = $this->processSuccessfulPayment($transactionHistory, $expectedAmountInKobo / 100);
+        $settlementData = $settlement->getData(true);
+
+        if ($settlement->isSuccessful() && ($settlementData['settled'] ?? false)) {
+            $this->notifyFundingRecipient($transactionHistory);
+        }
+
+        return $settlement;
+    }
+
+    public function paystack_fund_window_callback(Request $request, string $tx_ref, string $action = ''): Response
+    {
+        $settlement = $this->paystack_fund_callback($request, $tx_ref, $action);
+        $payload = $settlement->getData(true);
+
+        return response()->view('api.wallet.funding-return', [
+            'success' => $settlement->isSuccessful() && (bool) ($payload['success'] ?? false),
+            'reference' => (string) ($payload['tx_ref'] ?? $tx_ref),
+            'message' => (string) ($payload['message'] ?? 'Payment status checked.'),
+        ]);
+    }
+
+    public function paystack_webhook(
+        Request $request,
+        OsWalletFundingController $osWalletFunding,
+        WalletLedgerService $ledger,
+        WalletAssetBalanceService $walletAssets,
+        WalletAmountService $amounts,
+    ): JsonResponse {
+        $secretKey = (string) config('services.paystack.secret_key');
+        $signature = (string) $request->header('x-paystack-signature', '');
+
+        if ($secretKey === '') {
+            return response()->json(['success' => false, 'message' => 'Payment verification is unavailable.'], 503);
+        }
+
+        $expectedSignature = hash_hmac('sha512', $request->getContent(), $secretKey);
+        if ($signature === '' || ! hash_equals($expectedSignature, $signature)) {
+            return response()->json(['success' => false, 'message' => 'Invalid Paystack webhook signature.'], 401);
+        }
+
+        if ($request->input('event') !== 'charge.success') {
+            return response()->json(['success' => true, 'message' => 'Event ignored.']);
+        }
+
+        $reference = $request->input('data.reference');
+        if (! is_string($reference) || trim($reference) === '') {
+            return response()->json(['success' => false, 'message' => 'Payment reference is missing.'], 422);
+        }
+
+        $callbackRequest = Request::create('/', 'GET', ['reference' => $reference]);
+        $legacyFundingExists = TransactionHistory::query()
+            ->where('tx_ref', $reference)
+            ->exists();
+        $settlement = $legacyFundingExists
+            ? $this->paystack_fund_callback($callbackRequest, $reference)
+            : $osWalletFunding->callback($callbackRequest, $reference, $ledger, $walletAssets, $amounts);
+
+        if ($settlement->getStatusCode() >= 500) {
+            return response()->json(['success' => false, 'message' => 'Wallet settlement will be retried.'], 503);
+        }
+
+        return response()->json([
+            'success' => $settlement->isSuccessful(),
+            'message' => $settlement->isSuccessful()
+                ? 'Wallet payment verified.'
+                : 'Wallet payment could not be settled yet.',
+        ]);
+    }
+
+    private function notifyFundingRecipient(TransactionHistory $history): void
+    {
+        $history->loadMissing(['wallet.user', 'wallet.client.owner']);
+        $wallet = $history->wallet;
+        if ($wallet === null) {
+            return;
+        }
+
+        $recipient = $wallet->client_id !== null
+            ? $wallet->client?->owner
+            : $wallet->user;
+
+        if ($recipient === null) {
+            return;
+        }
+
+        try {
+            $recipient->notify(new WalletActivityNotification(
+                'wallet.funded',
+                $wallet->client_id !== null ? 'Business wallet funded' : 'Wallet funded',
+                'Your Paystack payment was verified and credited to your wallet.',
+                (string) $history->tx_ref,
+                (string) (int) round(((float) $history->amount) * 100),
+                $wallet->client_id !== null ? 'business' : 'personal',
+            ));
+        } catch (\Throwable $exception) {
+            Log::warning('Wallet funding notification could not be stored.', [
+                'reference' => $history->tx_ref,
+                'user_id' => $recipient->getKey(),
+                'exception' => $exception::class,
+            ]);
+        }
     }
 
     protected function processSuccessfulPayment(TransactionHistory $history, float|int $amount_settled)
@@ -249,6 +362,7 @@ class PaystackController extends Controller
                 return response()->json([
                     'success' => true,
                     'tx_ref' => $history->tx_ref,
+                    'settled' => false,
                     'message' => 'Payment was already processed.',
                 ]);
             }
@@ -276,7 +390,7 @@ class PaystackController extends Controller
 
             $wallet = Wallet::query()
                 ->with(['assets' => function ($query) {
-                    $query->whereHas('asset', fn($assetQuery) => $assetQuery->where('code', 'NGN'));
+                    $query->whereHas('asset', fn ($assetQuery) => $assetQuery->where('code', 'NGN'));
                 }])
                 ->lockForUpdate()
                 ->findOrFail($history->wallet_id);
@@ -288,7 +402,7 @@ class PaystackController extends Controller
             $history->save();
 
             $_wallet = Wallet::with(['assets' => function ($query) {
-                $query->whereHas('asset', fn($assetQuery) => $assetQuery->where('code', 'NGN'));
+                $query->whereHas('asset', fn ($assetQuery) => $assetQuery->where('code', 'NGN'));
             }])->findOrFail(1);
 
             $_wallet_asset = $this->getOrCreateWalletAsset($_wallet, 'NGN');
@@ -332,7 +446,8 @@ class PaystackController extends Controller
 
             return response()->json([
                 'success' => true,
-                'tx_re' => $history->tx_ref,
+                'tx_ref' => $history->tx_ref,
+                'settled' => true,
                 'message' => 'Payment verification successful.',
             ], 200);
         } catch (\Throwable $e) {
@@ -341,7 +456,7 @@ class PaystackController extends Controller
 
             return response()->json([
                 'success' => false,
-                'tx_re' => $history->tx_ref,
+                'tx_ref' => $history->tx_ref,
                 'message' => 'Payment verification failed.',
             ], 500);
         }

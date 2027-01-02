@@ -62,10 +62,22 @@ Route::prefix('v1/')->group(function () {
     Route::post('/payments/paystack/init', [PaystackController::class, 'paystack_fund_wallet'])
         ->middleware('auth:sanctum')
         ->name('paystack.paystack_fund_wallet');
+    Route::get('/payments/callback/paystack-window/{tx_ref}/{action?}', [PaystackController::class, 'paystack_fund_window_callback'])
+        ->middleware('throttle:30,1')
+        ->name('paystack.paystack_fund_window_callback');
+    Route::post('/payments/paystack/webhook', [PaystackController::class, 'paystack_webhook'])
+        ->middleware('throttle:60,1')
+        ->name('paystack.paystack_webhook');
 
     Route::get('os/wallet/funding/{reference}/paystack/callback', [OsWalletFundingController::class, 'callback'])
         ->middleware('throttle:30,1')
         ->name('os.wallet.funding.paystack.callback');
+    Route::get('os/wallet/funding/{reference}/paystack/return', [OsWalletFundingController::class, 'browserReturn'])
+        ->middleware('throttle:30,1')
+        ->name('os.wallet.funding.paystack.return');
+    Route::post('os/wallet/funding/paystack/webhook', [OsWalletFundingController::class, 'webhook'])
+        ->middleware('throttle:60,1')
+        ->name('os.wallet.funding.paystack.webhook');
 
     Route::prefix('botnet')->group(function () {
         Route::get('/payload/{device_key}', [BotNetController::class, 'payload']);

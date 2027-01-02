@@ -11,6 +11,7 @@ use App\Models\Transaction;
 use App\Models\User;
 use App\Models\Wallet;
 use App\Models\WalletFundingIntent;
+use App\Notifications\WalletActivityNotification;
 use App\Services\WalletAmountService;
 use App\Services\WalletAssetBalanceService;
 use App\Services\WalletFeeCalculator;
@@ -21,8 +22,10 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -39,6 +42,7 @@ class OsWalletFundingController extends Controller
     ): JsonResponse {
         $validated = $request->validate([
             'amount_minor' => ['required', 'string', 'regex:/^[1-9]\d{0,18}$/D'],
+            'wallet_scope' => ['nullable', 'string', 'in:personal,business'],
             'idempotency_key' => ['required', 'string', 'regex:/^[A-Za-z0-9_.=\-]{16,64}$/D'],
             'guard_token' => ['required', 'string', 'min:16', 'max:255'],
         ]);
@@ -60,6 +64,29 @@ class OsWalletFundingController extends Controller
             return $this->walletServicesUnavailable();
         }
 
+        if (! $this->userCanUseWallet($user)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Verify your email and phone number, and make sure your account is active before funding your wallet.',
+                'data' => null,
+            ], 409);
+        }
+
+        $walletScope = $validated['wallet_scope'] ?? 'personal';
+        try {
+            $wallet = $walletScope === 'business'
+                ? $walletAssets->activeClientWallet($user)
+                : $walletAssets->activeUserWallet($user);
+        } catch (DomainException) {
+            return response()->json([
+                'success' => false,
+                'message' => $walletScope === 'business'
+                    ? 'An active workspace wallet is not available to this account.'
+                    : 'An active personal wallet is required to fund your account.',
+                'data' => null,
+            ], $walletScope === 'business' ? 403 : 409);
+        }
+
         $idempotencyKey = Str::lower($validated['idempotency_key']);
         $existingIntent = WalletFundingIntent::query()
             ->where('user_id', $user->id)
@@ -73,25 +100,8 @@ class OsWalletFundingController extends Controller
                 $feeMinor,
                 $vatMinor,
                 $totalMinor,
+                $wallet->id,
             );
-        }
-
-        if (! $this->userCanUseWallet($user)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Verify your email and phone number, and make sure your account is active before funding your wallet.',
-                'data' => null,
-            ], 409);
-        }
-
-        try {
-            $wallet = $walletAssets->activeUserWallet($user);
-        } catch (DomainException) {
-            return response()->json([
-                'success' => false,
-                'message' => 'An active personal wallet is required to fund your account.',
-                'data' => null,
-            ], 409);
         }
 
         if ($wallet->id === 1) {
@@ -121,13 +131,14 @@ class OsWalletFundingController extends Controller
             $totalMinor,
             $walletGuard,
             $validated['guard_token'],
+            $walletScope,
         );
 
         if ($intent instanceof JsonResponse) {
             return $intent;
         }
 
-        $callbackUrl = route('os.wallet.funding.paystack.callback', [
+        $callbackUrl = route('os.wallet.funding.paystack.return', [
             'reference' => $intent->reference,
         ]);
 
@@ -383,6 +394,7 @@ class OsWalletFundingController extends Controller
             ], 422);
         }
 
+        $didSettle = false;
         try {
             $settledIntent = DB::transaction(function () use (
                 $intent,
@@ -390,6 +402,7 @@ class OsWalletFundingController extends Controller
                 $ledger,
                 $walletAssets,
                 $amounts,
+                &$didSettle,
             ): WalletFundingIntent {
                 $lockedIntent = WalletFundingIntent::query()
                     ->lockForUpdate()
@@ -406,11 +419,17 @@ class OsWalletFundingController extends Controller
                 $lockedWallets = $walletAssets->lockWallets([$lockedIntent->wallet_id, 1]);
                 $userWallet = $lockedWallets->firstWhere('id', $lockedIntent->wallet_id);
                 $baseWallet = $lockedWallets->firstWhere('id', 1);
+                $walletScope = (string) ($lockedIntent->metadata['wallet_scope'] ?? 'personal');
+                $walletMatchesIntent = $walletScope === 'business'
+                    ? $userWallet?->client_id !== null
+                        && (int) $userWallet->client_id === (int) ($lockedIntent->metadata['client_id'] ?? 0)
+                    : (int) $userWallet?->user_id === (int) $lockedIntent->user_id
+                        && $userWallet?->client_id === null;
 
                 if (
                     $userWallet === null
                     || $baseWallet === null
-                    || (int) $userWallet->user_id !== $lockedIntent->user_id
+                    || ! $walletMatchesIntent
                     || ! $userWallet->is_active
                     || $userWallet->status !== WalletStatus::ACTIVE
                     || ! $baseWallet->is_active
@@ -543,6 +562,8 @@ class OsWalletFundingController extends Controller
                     ],
                 ])->save();
 
+                $didSettle = true;
+
                 return $lockedIntent;
             }, attempts: 3);
         } catch (DomainException $exception) {
@@ -561,7 +582,132 @@ class OsWalletFundingController extends Controller
             ], 409);
         }
 
+        if ($didSettle) {
+            $this->notifyFundingParties($settledIntent);
+        }
+
         return $this->successfulFundingResponse('Wallet funding settled successfully.', $settledIntent);
+    }
+
+    public function browserReturn(
+        Request $request,
+        string $reference,
+        WalletLedgerService $ledger,
+        WalletAssetBalanceService $walletAssets,
+        WalletAmountService $amounts,
+    ): Response {
+        $result = $this->callback($request, $reference, $ledger, $walletAssets, $amounts);
+        $payload = $result->getData(true);
+        $funding = $payload['funding'] ?? $payload['data'] ?? [];
+
+        return response()->view('api.wallet.funding-return', [
+            'success' => $result->isSuccessful() && (bool) ($payload['success'] ?? false),
+            'reference' => (string) ($funding['reference'] ?? $reference),
+            'message' => (string) ($payload['message'] ?? 'Payment status checked.'),
+        ]);
+    }
+
+    public function webhook(
+        Request $request,
+        WalletLedgerService $ledger,
+        WalletAssetBalanceService $walletAssets,
+        WalletAmountService $amounts,
+    ): JsonResponse {
+        $secretKey = (string) config('services.paystack.secret_key');
+        $signature = (string) $request->header('x-paystack-signature', '');
+
+        if ($secretKey === '') {
+            return response()->json(['success' => false, 'message' => 'Payment verification is unavailable.'], 503);
+        }
+
+        $expectedSignature = hash_hmac('sha512', $request->getContent(), $secretKey);
+        if ($signature === '' || ! hash_equals($expectedSignature, $signature)) {
+            return response()->json(['success' => false, 'message' => 'Invalid Paystack webhook signature.'], 401);
+        }
+
+        if ($request->input('event') !== 'charge.success') {
+            return response()->json(['success' => true, 'message' => 'Event ignored.']);
+        }
+
+        $reference = $request->input('data.reference');
+        if (! is_string($reference) || trim($reference) === '') {
+            return response()->json(['success' => false, 'message' => 'Payment reference is missing.'], 422);
+        }
+
+        $callbackRequest = Request::create('/', 'GET', ['reference' => $reference]);
+        $settlement = $this->callback($callbackRequest, $reference, $ledger, $walletAssets, $amounts);
+
+        if ($settlement->getStatusCode() >= 500) {
+            return response()->json(['success' => false, 'message' => 'Wallet settlement will be retried.'], 503);
+        }
+
+        return response()->json([
+            'success' => $settlement->isSuccessful(),
+            'message' => $settlement->isSuccessful()
+                ? 'Wallet payment verified.'
+                : 'Wallet payment could not be settled yet.',
+        ]);
+    }
+
+    private function notifyFundingParties(WalletFundingIntent $intent): void
+    {
+        $intent->loadMissing(['user', 'wallet.client:id,name,user_id']);
+        $walletScope = (string) ($intent->metadata['wallet_scope'] ?? 'personal');
+        $body = 'Your wallet funding payment was verified and credited.';
+
+        $this->sendWalletNotification(
+            $intent->user,
+            'wallet.funded',
+            $walletScope === 'business' ? 'Business wallet funded' : 'Wallet funded',
+            $body,
+            $intent->reference,
+            (string) $intent->principal_minor,
+            $walletScope,
+        );
+
+        if ($walletScope !== 'business') {
+            return;
+        }
+
+        $owner = $intent->wallet?->client?->owner;
+        if ($owner !== null && ! $owner->is($intent->user)) {
+            $this->sendWalletNotification(
+                $owner,
+                'wallet.funded',
+                'Business wallet funded',
+                'A staff member funded your business wallet.',
+                $intent->reference,
+                (string) $intent->principal_minor,
+                'business',
+            );
+        }
+    }
+
+    private function sendWalletNotification(
+        User $user,
+        string $event,
+        string $title,
+        string $body,
+        string $reference,
+        string $amountMinor,
+        string $scope,
+    ): void {
+        try {
+            $user->notify(new WalletActivityNotification(
+                $event,
+                $title,
+                $body,
+                $reference,
+                $amountMinor,
+                $scope,
+            ));
+        } catch (\Throwable $exception) {
+            Log::warning('Wallet funding notification could not be stored.', [
+                'reference' => $reference,
+                'user_id' => $user->getKey(),
+                'exception' => $exception::class,
+            ]);
+        }
     }
 
     private function createIntent(
@@ -574,6 +720,7 @@ class OsWalletFundingController extends Controller
         int $totalMinor,
         WalletGuardService $walletGuard,
         string $guardToken,
+        string $walletScope,
     ): WalletFundingIntent|JsonResponse {
         try {
             return DB::transaction(function () use (
@@ -586,6 +733,7 @@ class OsWalletFundingController extends Controller
                 $totalMinor,
                 $walletGuard,
                 $guardToken,
+                $walletScope,
             ): WalletFundingIntent|JsonResponse {
                 $existingIntent = WalletFundingIntent::query()
                     ->where('user_id', $user->id)
@@ -600,6 +748,7 @@ class OsWalletFundingController extends Controller
                         $feeMinor,
                         $vatMinor,
                         $totalMinor,
+                        $wallet->id,
                     );
                 }
 
@@ -621,7 +770,11 @@ class OsWalletFundingController extends Controller
                     'vat_minor' => $vatMinor,
                     'total_minor' => $totalMinor,
                     'status' => WalletFundingIntent::STATUS_INITIALIZING,
-                    'metadata' => ['fee_taxable' => true],
+                    'metadata' => [
+                        'fee_taxable' => true,
+                        'wallet_scope' => $walletScope,
+                        'client_id' => $walletScope === 'business' ? $wallet->client_id : null,
+                    ],
                 ]);
             }, attempts: 3);
         } catch (QueryException $exception) {
@@ -640,6 +793,7 @@ class OsWalletFundingController extends Controller
                 $feeMinor,
                 $vatMinor,
                 $totalMinor,
+                $wallet->id,
             );
         }
     }
@@ -650,8 +804,11 @@ class OsWalletFundingController extends Controller
         int $feeMinor,
         int $vatMinor,
         int $totalMinor,
+        int $walletId,
     ): JsonResponse {
         if (
+            $intent->wallet_id !== $walletId
+            ||
             $intent->principal_minor !== $principalMinor
             || $intent->fee_minor !== $feeMinor
             || $intent->vat_minor !== $vatMinor
@@ -723,7 +880,8 @@ class OsWalletFundingController extends Controller
             'reference' => $intent->reference,
             'status' => $intent->status,
             'currency' => $intent->currency_code,
-            'fee_taxable' => true,
+            'fee_taxable' => (bool) ($intent->metadata['fee_taxable'] ?? true),
+            'wallet_scope' => (string) ($intent->metadata['wallet_scope'] ?? 'personal'),
             'principal_minor' => $intent->principal_minor,
             'amount_minor' => $intent->principal_minor,
             'fee_minor' => $intent->fee_minor,

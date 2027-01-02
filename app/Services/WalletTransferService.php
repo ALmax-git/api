@@ -20,7 +20,6 @@ class WalletTransferService
     public function __construct(
         private WalletAmountService $amounts,
         private WalletAssetBalanceService $walletAssets,
-        private WalletFeeCalculator $fees,
         private WalletGuardService $walletGuard,
         private WalletLedgerService $ledger,
     ) {}
@@ -32,6 +31,7 @@ class WalletTransferService
         string $idempotencyKey,
         string $guardToken,
         ?string $memo = null,
+        string $walletScope = 'personal',
     ): WalletTransferIntent {
         if (! $this->walletAssets->isTransferReady()) {
             throw new DomainException('NGN wallet transfer services are not fully configured.');
@@ -45,9 +45,15 @@ class WalletTransferService
             throw new DomainException('The transfer amount must be positive.');
         }
 
-        $senderWallet = $this->walletAssets->activeUserWallet($user);
+        if (! in_array($walletScope, ['personal', 'business'], true)) {
+            throw new DomainException('Choose a valid wallet account for this transfer.');
+        }
+
+        $senderWallet = $walletScope === 'business'
+            ? $this->walletAssets->activeClientWallet($user)
+            : $this->walletAssets->activeUserWallet($user);
         if ($senderWallet->id === 1) {
-            throw new DomainException('The system treasury wallet cannot be used as a personal wallet.');
+            throw new DomainException('The system treasury wallet cannot send customer transfers.');
         }
 
         $recipientWallet = $this->resolveRecipientWallet($recipientIdentifier);
@@ -55,9 +61,9 @@ class WalletTransferService
             throw new DomainException('Choose a different wallet for the recipient.');
         }
 
-        $feeMinorUnits = $this->fees->serviceFeeMinorUnits($principalMinorUnits);
-        $vatMinorUnits = $this->fees->vatMinorUnits($feeMinorUnits);
-        $totalMinorUnits = $this->fees->totalMinorUnits($principalMinorUnits, $feeMinorUnits, $vatMinorUnits);
+        $feeMinorUnits = 0;
+        $vatMinorUnits = 0;
+        $totalMinorUnits = $principalMinorUnits;
 
         $existingIntent = WalletTransferIntent::query()
             ->where('user_id', $user->getKey())
@@ -72,6 +78,7 @@ class WalletTransferService
                 $feeMinorUnits,
                 $vatMinorUnits,
                 $totalMinorUnits,
+                $senderWallet->id,
             );
         }
 
@@ -87,6 +94,7 @@ class WalletTransferService
                 $idempotencyKey,
                 $guardToken,
                 $memo,
+                $walletScope,
             ): WalletTransferIntent {
                 $existingIntent = WalletTransferIntent::query()
                     ->where('user_id', $user->getKey())
@@ -102,6 +110,7 @@ class WalletTransferService
                         $feeMinorUnits,
                         $vatMinorUnits,
                         $totalMinorUnits,
+                        $senderWallet->id,
                     );
                 }
 
@@ -110,39 +119,38 @@ class WalletTransferService
                     throw new DomainException('Verify your email and phone number and use an active account to transfer NGN.');
                 }
 
-                $lockedWallets = $this->walletAssets->lockWallets([
-                    $senderWallet->id,
-                    $recipientWallet->id,
-                    1,
-                ]);
+                $lockedWallets = $this->walletAssets->lockWallets([$senderWallet->id, $recipientWallet->id]);
                 $lockedSender = $lockedWallets->firstWhere('id', $senderWallet->id);
                 $lockedRecipient = $lockedWallets->firstWhere('id', $recipientWallet->id);
-                $treasuryWallet = $lockedWallets->firstWhere('id', 1);
+                $senderIsAuthorized = $walletScope === 'business'
+                    ? (int) $lockedUser->client_id === (int) $senderWallet->client_id
+                        && $this->walletAssets->userCanManageClientWallet(
+                            $lockedUser,
+                            (int) $senderWallet->client_id,
+                        )
+                        && (int) $lockedSender?->client_id === (int) $senderWallet->client_id
+                    : (int) $lockedSender?->user_id === (int) $lockedUser->getKey()
+                        && $lockedSender?->client_id === null;
 
                 if (
                     $lockedSender === null
                     || $lockedRecipient === null
-                    || $treasuryWallet === null
-                    || (int) $lockedSender->user_id !== $lockedUser->getKey()
-                    || (int) $lockedRecipient->user_id === $lockedUser->getKey()
+                    || ! $senderIsAuthorized
+                    || $lockedRecipient->id === $lockedSender->id
                     || $lockedSender->status !== WalletStatus::ACTIVE
                     || $lockedRecipient->status !== WalletStatus::ACTIVE
-                    || $treasuryWallet->status !== WalletStatus::ACTIVE
                     || ! $lockedSender->is_active
                     || ! $lockedRecipient->is_active
-                    || ! $treasuryWallet->is_active
                 ) {
                     throw new DomainException('A wallet required for this transfer is unavailable.');
                 }
 
                 $ngnAsset = $this->walletAssets->asset('NGN', lockForUpdate: true);
-                $fadaAsset = $this->walletAssets->asset('FADA', lockForUpdate: true);
                 $senderAsset = $this->walletAssets->getOrCreate($lockedSender, $ngnAsset, lockForUpdate: true);
                 $recipientAsset = $this->walletAssets->getOrCreate($lockedRecipient, $ngnAsset, lockForUpdate: true);
-                $treasuryAsset = $this->walletAssets->getOrCreate($treasuryWallet, $ngnAsset, lockForUpdate: true);
 
                 if ($this->walletAssets->availableMinorUnits($senderAsset, 'NGN') < $totalMinorUnits) {
-                    throw new DomainException('Your NGN wallet does not have enough available balance for this transfer and its fees.');
+                    throw new DomainException('Your NGN wallet does not have enough available balance for this transfer.');
                 }
 
                 if (! $this->walletGuard->consume($lockedUser, $guardToken, 'wallet.transfer')) {
@@ -163,24 +171,15 @@ class WalletTransferService
                     walletId: $lockedRecipient->id,
                     normalBalance: 'credit',
                 );
-                $treasuryAccount = $this->ledger->createAccount(
-                    accountCode: 'wallet:1:ngn',
-                    assetCode: 'NGN',
-                    accountType: 'liability',
-                    walletId: 1,
-                    normalBalance: 'credit',
-                    metadata: ['role' => 'system_treasury'],
-                );
-                $vatAccount = $this->ledger->createAccount(
-                    accountCode: 'system:vat-payable:ngn',
-                    assetCode: 'NGN',
-                    accountType: 'liability',
-                    normalBalance: 'credit',
-                );
-
                 $reference = 'corex-'.Str::lower(str_replace('-', '', (string) Str::uuid()));
-                $senderLabel = $lockedUser->username ?: $lockedUser->name;
-                $recipientLabel = $lockedRecipient->user?->username ?: $lockedRecipient->user?->name;
+                $lockedSender->loadMissing('client:id,name');
+                $senderLabel = $walletScope === 'business'
+                    ? ($lockedSender->client?->name ?: 'Business wallet')
+                    : ($lockedUser->username ?: $lockedUser->name);
+                $lockedRecipient->loadMissing(['user:id,name,username', 'client:id,name,user_id']);
+                $recipientLabel = $lockedRecipient->user?->username
+                    ?: $lockedRecipient->user?->name
+                    ?: $lockedRecipient->client?->name;
                 $ledgerTransaction = $this->ledger->post(
                     source: 'corex.wallet.transfer',
                     idempotencyKey: $reference,
@@ -197,33 +196,25 @@ class WalletTransferService
                             'side' => 'credit',
                             'amount_minor' => $principalMinorUnits,
                         ],
-                        [
-                            'account_id' => $treasuryAccount->id,
-                            'side' => 'credit',
-                            'amount_minor' => $feeMinorUnits,
-                        ],
-                        [
-                            'account_id' => $vatAccount->id,
-                            'side' => 'credit',
-                            'amount_minor' => $vatMinorUnits,
-                        ],
                     ],
                     description: 'Core-X NGN wallet transfer',
                     actorUserId: $lockedUser->getKey(),
                     metadata: [
                         'reference' => $reference,
                         'sender_user_id' => $lockedUser->getKey(),
+                        'sender_client_id' => $lockedSender->client_id,
                         'sender_label' => $senderLabel,
                         'sender_wallet_id' => $lockedSender->id,
                         'recipient_user_id' => $lockedRecipient->user_id,
+                        'recipient_client_id' => $lockedRecipient->client_id,
                         'recipient_label' => $recipientLabel,
                         'recipient_wallet_id' => $lockedRecipient->id,
                         'principal_minor' => $principalMinorUnits,
                         'fee_minor' => $feeMinorUnits,
                         'vat_minor' => $vatMinorUnits,
                         'total_minor' => $totalMinorUnits,
-                        'fee_taxable' => true,
-                        'treasury_wallet_id' => 1,
+                        'fee_taxable' => false,
+                        'wallet_scope' => $walletScope,
                     ],
                 );
 
@@ -244,25 +235,25 @@ class WalletTransferService
                     'metadata' => [
                         'wallet_operation' => 'transfer',
                         'sender_user_id' => $lockedUser->getKey(),
+                        'sender_client_id' => $lockedSender->client_id,
                         'sender_label' => $senderLabel,
                         'sender_wallet_id' => $lockedSender->id,
                         'recipient_user_id' => $lockedRecipient->user_id,
+                        'recipient_client_id' => $lockedRecipient->client_id,
                         'recipient_label' => $recipientLabel,
                         'recipient_wallet_id' => $lockedRecipient->id,
                         'principal_minor' => $principalMinorUnits,
                         'fee_minor' => $feeMinorUnits,
                         'vat_minor' => $vatMinorUnits,
                         'total_minor' => $totalMinorUnits,
-                        'fee_taxable' => true,
-                        'fada_value_increment_minor' => $feeMinorUnits,
+                        'fee_taxable' => false,
+                        'wallet_scope' => $walletScope,
                         'memo' => $memo,
                     ],
                 ]);
 
                 $this->walletAssets->debit($senderAsset, 'NGN', $totalMinorUnits);
                 $this->walletAssets->credit($recipientAsset, 'NGN', $principalMinorUnits);
-                $this->walletAssets->credit($treasuryAsset, 'NGN', $feeMinorUnits);
-                $this->walletAssets->addFeeAmountToFadaAssetValue($feeMinorUnits);
 
                 return WalletTransferIntent::query()->create([
                     'uuid' => (string) Str::uuid(),
@@ -279,7 +270,7 @@ class WalletTransferService
                     'status' => 'succeeded',
                     'wallet_ledger_transaction_id' => $ledgerTransaction->id,
                     'transaction_id' => $transaction->id,
-                    'metadata' => ['fee_taxable' => true],
+                    'metadata' => ['fee_taxable' => false, 'wallet_scope' => $walletScope],
                 ]);
             }, attempts: 3);
         } catch (QueryException $exception) {
@@ -296,6 +287,7 @@ class WalletTransferService
                     $feeMinorUnits,
                     $vatMinorUnits,
                     $totalMinorUnits,
+                    $senderWallet->id,
                 );
             }
 
@@ -311,7 +303,7 @@ class WalletTransferService
         }
 
         $wallet = Wallet::query()
-            ->with('user:id,name,username')
+            ->with(['user:id,name,username', 'client:id,name,user_id'])
             ->where('is_default', true)
             ->where('is_active', true)
             ->where('status', WalletStatus::ACTIVE->value)
@@ -321,7 +313,11 @@ class WalletTransferService
             ->first();
 
         if ($wallet !== null) {
-            if ($wallet->id === 1 || ! $wallet->user()->where('status', UserStatus::ACTIVE->value)->exists()) {
+            $personalRecipientIsActive = $wallet->user_id !== null
+                && $wallet->user()->where('status', UserStatus::ACTIVE->value)->exists();
+            $businessRecipientIsActive = $wallet->client_id !== null && $wallet->client !== null;
+
+            if ($wallet->id === 1 || (! $personalRecipientIsActive && ! $businessRecipientIsActive)) {
                 throw new DomainException('The recipient wallet is not available.');
             }
 
@@ -364,9 +360,11 @@ class WalletTransferService
         int $feeMinorUnits,
         int $vatMinorUnits,
         int $totalMinorUnits,
+        int $senderWalletId,
     ): WalletTransferIntent {
         if (
-            $intent->recipient_wallet_id !== $recipientWalletId
+            $intent->wallet_id !== $senderWalletId
+            || $intent->recipient_wallet_id !== $recipientWalletId
             || $intent->principal_minor !== $principalMinorUnits
             || $intent->fee_minor !== $feeMinorUnits
             || $intent->vat_minor !== $vatMinorUnits

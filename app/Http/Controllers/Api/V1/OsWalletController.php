@@ -8,6 +8,8 @@ use App\Models\Asset;
 use App\Models\User;
 use App\Models\WalletAsset;
 use App\Models\WalletLedgerTransaction;
+use App\Models\WalletTransferIntent;
+use App\Notifications\WalletActivityNotification;
 use App\Services\WalletAmountService;
 use App\Services\WalletAssetBalanceService;
 use App\Services\WalletTransferService;
@@ -15,6 +17,7 @@ use DomainException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -30,9 +33,24 @@ class OsWalletController extends Controller
         $user = $request->user();
         abort_unless($user instanceof User, 401);
 
+        $validated = $request->validate([
+            'scope' => ['nullable', 'string', 'in:personal,business'],
+        ]);
+        $scope = $validated['scope'] ?? 'personal';
+
         try {
-            $wallet = $walletAssets->activeUserWallet($user) ?? $user->wallet;
+            $wallet = $scope === 'business'
+                ? $walletAssets->activeClientWallet($user)
+                : ($walletAssets->activeUserWallet($user) ?? $user->wallet);
         } catch (DomainException) {
+            if ($scope === 'business') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'An active workspace wallet is not available to this account.',
+                    'data' => null,
+                ], 403);
+            }
+
             $wallet = $user->wallets()
                 ->where('is_default', true)
                 ->where('is_active', true)
@@ -102,6 +120,9 @@ class OsWalletController extends Controller
             ];
         })->values();
 
+        $ngnBalance = $balances->firstWhere('asset_code', 'NGN');
+        $wallet->loadMissing('client:id,name');
+
         return response()->json([
             'success' => true,
             'data' => [
@@ -109,6 +130,14 @@ class OsWalletController extends Controller
                     'uuid' => $wallet->uuid,
                     'address' => $wallet->address,
                     'status' => $wallet->status?->value ?? (string) $wallet->status,
+                    'scope' => $scope,
+                    'client_id' => $scope === 'business' ? $wallet->client_id : null,
+                    'client_name' => $scope === 'business' ? $wallet->client?->name : null,
+                    'balance' => $ngnBalance['balance_amount'] ?? '0.00',
+                    'available_balance' => $amounts->fromMinorUnits(
+                        'NGN',
+                        (int) ($ngnBalance['available_units'] ?? 0),
+                    ),
                 ],
                 'balances' => $balances,
             ],
@@ -120,6 +149,11 @@ class OsWalletController extends Controller
         $user = $request->user();
         abort_unless($user instanceof User, 401);
 
+        $validated = $request->validate([
+            'scope' => ['nullable', 'string', 'in:personal,business'],
+        ]);
+        $scope = $validated['scope'] ?? 'personal';
+
         if (! $walletAssets->isLedgerReady()) {
             return response()->json([
                 'success' => false,
@@ -129,13 +163,17 @@ class OsWalletController extends Controller
         }
 
         try {
-            $wallet = $walletAssets->activeUserWallet($user);
+            $wallet = $scope === 'business'
+                ? $walletAssets->activeClientWallet($user)
+                : $walletAssets->activeUserWallet($user);
         } catch (DomainException) {
             return response()->json([
                 'success' => false,
-                'message' => 'An active personal wallet is required to view transaction history.',
+                'message' => $scope === 'business'
+                    ? 'An active workspace wallet is not available to this account.'
+                    : 'An active personal wallet is required to view transaction history.',
                 'data' => null,
-            ], 409);
+            ], $scope === 'business' ? 403 : 409);
         }
 
         $transactions = WalletLedgerTransaction::query()
@@ -216,6 +254,7 @@ class OsWalletController extends Controller
             'recipient' => ['required', 'string', 'max:190'],
             'amount_minor' => ['required', 'string', 'regex:/^[1-9]\d{0,18}$/D'],
             'memo' => ['nullable', 'string', 'max:140'],
+            'wallet_scope' => ['nullable', 'string', 'in:personal,business'],
             'idempotency_key' => ['required', 'string', 'regex:/^[A-Za-z0-9_.=\-]{16,64}$/D'],
             'guard_token' => ['required', 'string', 'min:16', 'max:255'],
         ]);
@@ -233,6 +272,7 @@ class OsWalletController extends Controller
 
         try {
             $principalMinorUnits = $amounts->parseMinorAmount($validated['amount_minor']);
+            $scope = $validated['wallet_scope'] ?? 'personal';
             $intent = $transfers->transfer(
                 $user,
                 $validated['recipient'],
@@ -240,6 +280,7 @@ class OsWalletController extends Controller
                 Str::lower($validated['idempotency_key']),
                 $validated['guard_token'],
                 $validated['memo'] ?? null,
+                $scope,
             );
         } catch (InvalidArgumentException|OverflowException $exception) {
             throw ValidationException::withMessages([
@@ -253,6 +294,10 @@ class OsWalletController extends Controller
             ], 422);
         }
 
+        if ($intent->wasRecentlyCreated) {
+            $this->notifyTransferParties($user, $intent);
+        }
+
         return response()->json([
             'success' => true,
             'message' => 'NGN transfer completed.',
@@ -264,9 +309,88 @@ class OsWalletController extends Controller
                     'fee_minor' => (string) $intent->fee_minor,
                     'vat_minor' => (string) $intent->vat_minor,
                     'total_minor' => (string) $intent->total_minor,
-                    'fee_taxable' => true,
+                    'fee_taxable' => false,
                 ],
             ],
         ]);
+    }
+
+    private function notifyTransferParties(User $actor, WalletTransferIntent $intent): void
+    {
+        $intent->loadMissing(['wallet.client:id,name,user_id', 'recipientWallet.user:id,name', 'recipientWallet.client:id,name,user_id']);
+        $senderWallet = $intent->wallet;
+        $recipientWallet = $intent->recipientWallet;
+        $amount = (string) $intent->principal_minor;
+        $scope = $senderWallet?->client_id ? 'business' : 'personal';
+
+        $this->sendWalletNotification(
+            $actor,
+            'wallet.transfer.sent',
+            'Wallet transfer sent',
+            'Your wallet transfer was completed with no fee.',
+            $intent->reference,
+            $amount,
+            $scope,
+        );
+
+        $senderOwner = $senderWallet?->client?->owner;
+        if ($senderOwner !== null && ! $senderOwner->is($actor)) {
+            $this->sendWalletNotification(
+                $senderOwner,
+                'wallet.transfer.sent',
+                'Business wallet transfer sent',
+                'A staff member sent a transfer from your business wallet.',
+                $intent->reference,
+                $amount,
+                'business',
+            );
+        }
+
+        $recipientUser = $recipientWallet?->user;
+        if ($recipientUser === null && $recipientWallet?->client_id) {
+            $recipientUser = $recipientWallet->client?->owner;
+        }
+
+        if ($recipientUser === null || $recipientUser->is($actor)) {
+            return;
+        }
+
+        $this->sendWalletNotification(
+            $recipientUser,
+            'wallet.transfer.received',
+            'Wallet transfer received',
+            'A wallet transfer was sent to your wallet.',
+            $intent->reference,
+            $amount,
+            $recipientWallet->client_id ? 'business' : 'personal',
+        );
+    }
+
+    private function sendWalletNotification(
+        User $user,
+        string $event,
+        string $title,
+        string $body,
+        string $reference,
+        string $amountMinor,
+        string $scope,
+    ): void {
+        try {
+            $user->notify(new WalletActivityNotification(
+                $event,
+                $title,
+                $body,
+                $reference,
+                $amountMinor,
+                $scope,
+            ));
+        } catch (\Throwable $exception) {
+            Log::warning('Wallet activity notification could not be stored.', [
+                'reference' => $reference,
+                'user_id' => $user->getKey(),
+                'event' => $event,
+                'exception' => $exception::class,
+            ]);
+        }
     }
 }

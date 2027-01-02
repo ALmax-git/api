@@ -5,7 +5,9 @@ namespace App\Services;
 use App\Enums\WalletAssetStatus;
 use App\Enums\WalletStatus;
 use App\Models\Asset;
+use App\Models\Client;
 use App\Models\User;
+use App\Models\UserClient;
 use App\Models\Wallet;
 use App\Models\WalletAsset;
 use App\Models\WalletLedgerAsset;
@@ -86,6 +88,57 @@ class WalletAssetBalanceService
         }
 
         return $wallets->first();
+    }
+
+    public function activeClientWallet(User $user, bool $lockForUpdate = false): Wallet
+    {
+        $clientId = (int) ($user->client_id ?? 0);
+        $client = $clientId > 0 ? Client::query()->find($clientId) : null;
+
+        if ($client === null || ! $this->userCanManageClientWallet($user, $client)) {
+            throw new DomainException('An active workspace wallet is not available to this account.');
+        }
+
+        $query = Wallet::query()
+            ->where('client_id', $client->getKey())
+            ->where('is_default', true)
+            ->where('is_active', true)
+            ->where('status', WalletStatus::ACTIVE->value)
+            ->orderBy('id')
+            ->limit(2);
+
+        if ($lockForUpdate) {
+            $query->lockForUpdate();
+        }
+
+        $wallets = $query->get();
+        if ($wallets->count() !== 1) {
+            throw new DomainException('The workspace must have exactly one active default wallet.');
+        }
+
+        return $wallets->first();
+    }
+
+    public function userCanManageClientWallet(User $user, Client|int $client): bool
+    {
+        if (is_int($client)) {
+            $client = Client::query()->find($client);
+        }
+
+        if ($client === null) {
+            return false;
+        }
+
+        if ((int) $client->user_id === (int) $user->getKey()) {
+            return true;
+        }
+
+        return UserClient::query()
+            ->where('client_id', $client->getKey())
+            ->where('user_id', $user->getKey())
+            ->where('is_staff', true)
+            ->whereNull('deleted_at')
+            ->exists();
     }
 
     public function baseWallet(bool $lockForUpdate = false): Wallet
