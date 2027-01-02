@@ -18,6 +18,7 @@ use App\Http\Controllers\Api\V1\OsFileSystemController;
 use App\Http\Controllers\Api\V1\OsGoogleDriveController;
 use App\Http\Controllers\Api\V1\OsKycController;
 use App\Http\Controllers\Api\V1\OsPosController;
+use App\Http\Controllers\Api\V1\OsPublicStorefrontController;
 use App\Http\Controllers\Api\V1\OsReferenceController;
 use App\Http\Controllers\Api\V1\OsStoreCartController;
 use App\Http\Controllers\Api\V1\OsStoreController;
@@ -128,6 +129,29 @@ Route::prefix('v1/')->group(function () {
         ->middleware('throttle:30,1')
         ->withoutMiddleware(['auth:sanctum', EnsureTokenIsValid::class])
         ->name('api.v1.os.files.google.callback');
+
+    Route::prefix('storefront')->middleware('throttle:60,1')->group(function (): void {
+        Route::get('catalog', [OsPublicStorefrontController::class, 'catalog'])
+            ->withoutMiddleware(['auth:sanctum', EnsureTokenIsValid::class])
+            ->name('api.v1.storefront.catalog');
+        Route::post('checkout', [OsPublicStorefrontController::class, 'checkout'])
+            ->middleware('throttle:12,1')
+            ->withoutMiddleware(['auth:sanctum', EnsureTokenIsValid::class])
+            ->name('api.v1.storefront.checkout');
+        Route::post('verify', [OsPublicStorefrontController::class, 'verify'])
+            ->middleware('throttle:20,1')
+            ->withoutMiddleware(['auth:sanctum', EnsureTokenIsValid::class])
+            ->name('api.v1.storefront.verify');
+        Route::get('paystack/callback/{reference}', [OsPublicStorefrontController::class, 'callback'])
+            ->where('reference', '[A-Za-z0-9_-]{8,100}')
+            ->middleware('throttle:30,1')
+            ->withoutMiddleware(['auth:sanctum', EnsureTokenIsValid::class])
+            ->name('api.v1.storefront.paystack.callback');
+        Route::post('paystack/webhook', [OsPublicStorefrontController::class, 'webhook'])
+            ->middleware('throttle:60,1')
+            ->withoutMiddleware(['auth:sanctum', EnsureTokenIsValid::class])
+            ->name('api.v1.storefront.paystack.webhook');
+    });
 
     Route::post('products/store/{uuid}/all', [ProductController::class, 'get_my_products']);
 
