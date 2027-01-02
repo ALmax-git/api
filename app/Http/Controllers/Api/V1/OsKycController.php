@@ -9,6 +9,7 @@ use App\Models\KycApplication;
 use App\Models\User;
 use App\Notifications\CircleMembershipActivatedNotification;
 use App\Notifications\CoDevReviewStatusNotification;
+use App\Notifications\CoreXUserStatusNotification;
 use App\Notifications\KycEmailVerificationNotification;
 use App\Services\CommunityTrustScoreService;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -39,7 +40,10 @@ class OsKycController extends Controller
     {
         $user = $this->authenticatedUser($request);
         $latest = $user->kycApplications()->latest('id')->first();
-        $canSubmit = $latest === null || $latest->status === KycApplication::Rejected;
+        $manualApproval = data_get($user->meta, 'co_dev_kyc_manual', []);
+        $manualApproval = is_array($manualApproval) ? $manualApproval : [];
+        $hasManualApproval = ($manualApproval['status'] ?? null) === KycApplication::Approved;
+        $canSubmit = ! $hasManualApproval && ($latest === null || $latest->status === KycApplication::Rejected);
         $emailVerified = filled($user->email_verified_at);
         $phonePresent = filled($user->phone_number);
         $communityProfile = data_get($user->meta, 'co_dev_profile', []);
@@ -73,7 +77,9 @@ class OsKycController extends Controller
                     'system_admin' => $isSystemAdmin,
                     'face_verification_required' => ! $isSystemAdmin,
                 ],
-                'application' => $latest ? $this->serializeApplicant($latest) : null,
+                'application' => $hasManualApproval
+                    ? $this->serializeManualApproval($user, $manualApproval)
+                    : ($latest ? $this->serializeApplicant($latest) : null),
             ],
         ]);
     }
@@ -201,6 +207,12 @@ class OsKycController extends Controller
     {
         $user = $this->authenticatedUser($request);
         $isSystemAdmin = in_array((int) $user->getKey(), [1, 2], true);
+
+        abort_if(
+            data_get($user->meta, 'co_dev_kyc_manual.status') === KycApplication::Approved,
+            409,
+            'Your identity review is already approved by a Core X administrator.',
+        );
 
         abort_unless(filled($user->email_verified_at), 403, 'Verify your email before applying for KYC review.');
         abort_if(blank($user->phone_number), 422, 'Add a phone number to your account before applying for KYC review.');
@@ -370,6 +382,208 @@ class OsKycController extends Controller
                     ->map(fn (KycApplication $application): array => $this->serializeForReview($application))
                     ->values(),
                 'pagination' => $this->paginationData($applications),
+            ],
+        ]);
+    }
+
+    public function manualReviewUsers(Request $request): JsonResponse
+    {
+        $this->authorizeCoreXAdmin($request);
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'view' => ['nullable', Rule::in(['eligible', 'approved'])],
+            'page' => ['nullable', 'integer', 'min:1'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $view = $validated['view'] ?? 'eligible';
+        $query = User::query()->whereNotIn('id', [1, 2]);
+        if ($view === 'approved') {
+            $query->where('meta->co_dev_kyc_manual->status', KycApplication::Approved);
+        } else {
+            $query->whereDoesntHave('kycApplications', fn (Builder $applicationQuery) => $applicationQuery
+                ->whereIn('status', [KycApplication::Pending, KycApplication::UnderReview, KycApplication::Approved]))
+                ->where(function (Builder $userQuery): void {
+                    $userQuery->whereNull('meta->co_dev_kyc_manual->status')
+                        ->orWhere('meta->co_dev_kyc_manual->status', '!=', KycApplication::Approved);
+                });
+        }
+
+        if (filled($validated['search'] ?? null)) {
+            $search = trim($validated['search']);
+            $query->where(function (Builder $userQuery) use ($search): void {
+                $userQuery->where('name', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('phone_number', 'like', "%{$search}%");
+            });
+        }
+
+        $users = $query->orderByDesc('id')->paginate($validated['per_page'] ?? self::PageSize);
+
+        return response()->json([
+            'data' => [
+                'users' => $users->getCollection()->map(function (User $user): array {
+                    $latestApplication = $user->kycApplications()->latest('id')->first();
+                    $status = $user->status instanceof UserStatus ? $user->status->value : (string) $user->status;
+
+                    return [
+                        'id' => (int) $user->getKey(),
+                        'uuid' => make_uuid((int) $user->getKey(), 'user'),
+                        'name' => $user->name,
+                        'email' => $user->email,
+                        'phone_number' => $user->phone_number,
+                        'email_verified' => filled($user->email_verified_at),
+                        'account_status' => $status,
+                        'kyc_application_status' => $latestApplication?->status,
+                        'kyc_review_note' => $latestApplication?->review_note,
+                        'manual_review_note' => data_get($user->meta, 'co_dev_kyc_manual.review_note'),
+                        'manual_approval' => data_get($user->meta, 'co_dev_kyc_manual'),
+                        'can_activate_account' => $view === 'eligible'
+                            && filled($user->email_verified_at)
+                            && in_array($status, [UserStatus::INACTIVE->value, UserStatus::PENDING_VERIFICATION->value], true),
+                    ];
+                })->values(),
+                'pagination' => $this->paginationData($users),
+            ],
+        ]);
+    }
+
+    public function approveUserManually(Request $request, User $user): JsonResponse
+    {
+        $this->authorizeCoreXAdmin($request);
+        abort_if(in_array((int) $user->getKey(), [1, 2], true), 403, 'Core X administrator accounts are not eligible for manual KYC approval.');
+        $validated = $request->validate([
+            'review_note' => ['required', 'string', 'min:5', 'max:2000'],
+            'activate_account' => ['sometimes', 'boolean'],
+        ]);
+        $reviewNote = trim($validated['review_note']);
+        $activateAccount = (bool) ($validated['activate_account'] ?? false);
+
+        [$updatedUser, $activatedInvitationIds, $accountStatusChanged] = DB::transaction(function () use ($user, $request, $reviewNote, $activateAccount): array {
+            $lockedUser = User::query()->lockForUpdate()->findOrFail($user->getKey());
+            abort_if(
+                $lockedUser->kycApplications()
+                    ->whereIn('status', [KycApplication::Pending, KycApplication::UnderReview])
+                    ->exists(),
+                409,
+                'This user already has an application in review. Approve or reject that application instead.',
+            );
+            abort_if(
+                $lockedUser->kycApplications()->where('status', KycApplication::Approved)->exists(),
+                409,
+                'This user already has an approved KYC application.',
+            );
+            abort_if(data_get($lockedUser->meta, 'co_dev_kyc_manual.status') === KycApplication::Approved, 409, 'This user already has a manual KYC approval.');
+
+            $currentStatus = $lockedUser->status instanceof UserStatus
+                ? $lockedUser->status->value
+                : (string) $lockedUser->status;
+            if ($activateAccount) {
+                abort_unless(filled($lockedUser->email_verified_at), 422, 'Verify this user’s email before activating their account.');
+                abort_unless(
+                    in_array($currentStatus, [UserStatus::ACTIVE->value, UserStatus::INACTIVE->value, UserStatus::PENDING_VERIFICATION->value], true),
+                    422,
+                    'A suspended, banned, rejected, or deactivated account cannot be activated through KYC review.',
+                );
+            }
+
+            $reviewedAt = now();
+            $reviewerId = (int) $request->user()->getAuthIdentifier();
+            $meta = is_array($lockedUser->meta) ? $lockedUser->meta : [];
+            $manualHistory = is_array($meta['co_dev_kyc_manual_history'] ?? null)
+                ? $meta['co_dev_kyc_manual_history']
+                : [];
+            $statusAfter = $activateAccount && $currentStatus !== UserStatus::ACTIVE->value
+                ? UserStatus::ACTIVE->value
+                : $currentStatus;
+            $accountStatusChanged = $statusAfter !== $currentStatus;
+            $reviewRecord = [
+                'status' => KycApplication::Approved,
+                'method' => 'admin_override',
+                'review_note' => $reviewNote,
+                'reviewed_by_id' => $reviewerId,
+                'reviewed_at' => $reviewedAt->toIso8601String(),
+                'account_status_before' => $currentStatus,
+                'account_status_after' => $statusAfter,
+            ];
+            $manualHistory[] = $reviewRecord;
+            $meta['co_dev_kyc_manual'] = $reviewRecord;
+            $meta['co_dev_kyc_manual_history'] = array_slice($manualHistory, -50);
+
+            if ($accountStatusChanged) {
+                $statusHistory = is_array($meta['corex_admin_status_history'] ?? null)
+                    ? $meta['corex_admin_status_history']
+                    : [];
+                $statusHistory[] = [
+                    'status' => $statusAfter,
+                    'reason' => 'Account activated during manual Co Dev identity review.',
+                    'changed_by_id' => $reviewerId,
+                    'changed_at' => $reviewedAt->toIso8601String(),
+                ];
+                $meta['corex_admin_status_history'] = array_slice($statusHistory, -50);
+            }
+
+            $lockedUser->forceFill(['meta' => $meta, 'status' => $statusAfter])->save();
+            $activatedInvitationIds = [];
+            if ($statusAfter === UserStatus::ACTIVE->value) {
+                $invitations = CircleMembership::query()
+                    ->where('user_id', $lockedUser->getKey())
+                    ->where('status', CircleMembership::Invited)
+                    ->whereHas('circle', fn (Builder $circleQuery) => $circleQuery->where('status', 'active'))
+                    ->lockForUpdate()
+                    ->get();
+                foreach ($invitations as $invitation) {
+                    $invitation->forceFill([
+                        'status' => CircleMembership::Active,
+                        'reviewed_by_id' => $reviewerId,
+                        'reviewed_at' => $reviewedAt,
+                        'joined_at' => $reviewedAt,
+                        'review_note' => null,
+                    ])->save();
+                    $activatedInvitationIds[] = (int) $invitation->getKey();
+                }
+            }
+
+            return [$lockedUser, $activatedInvitationIds, $accountStatusChanged];
+        }, attempts: 3);
+
+        if (filled($updatedUser->email)) {
+            try {
+                $updatedUser->notify(new CoDevReviewStatusNotification('identity', KycApplication::Approved, true));
+            } catch (Throwable $exception) {
+                Log::warning('Manual Co Dev identity approval notification could not be sent.', [
+                    'user_id' => $updatedUser->getKey(),
+                    'exception' => $exception->getMessage(),
+                ]);
+            }
+
+            if ($accountStatusChanged) {
+                try {
+                    $updatedUser->notify(new CoreXUserStatusNotification(
+                        UserStatus::ACTIVE->value,
+                        'Your account was activated during manual Co Dev identity review.',
+                    ));
+                } catch (Throwable $exception) {
+                    Log::warning('Account activation notification after manual KYC approval could not be sent.', [
+                        'user_id' => $updatedUser->getKey(),
+                        'exception' => $exception->getMessage(),
+                    ]);
+                }
+            }
+        }
+
+        return response()->json([
+            'message' => 'Manual identity approval saved. An email notification was queued when the account has an email address.',
+            'data' => [
+                'user' => [
+                    'id' => (int) $updatedUser->getKey(),
+                    'uuid' => make_uuid((int) $updatedUser->getKey(), 'user'),
+                    'name' => $updatedUser->name,
+                    'email' => $updatedUser->email,
+                    'account_status' => $updatedUser->status?->value ?? (string) $updatedUser->status,
+                    'manual_approval' => data_get($updatedUser->meta, 'co_dev_kyc_manual'),
+                ],
+                'activated_circle_invitations' => count($activatedInvitationIds),
             ],
         ]);
     }
@@ -596,6 +810,32 @@ class OsKycController extends Controller
             'review_note' => $application->review_note,
             'reviewed_at' => $application->reviewed_at?->toIso8601String(),
             'created_at' => $application->created_at?->toIso8601String(),
+        ];
+    }
+
+    /** @param array<string, mixed> $manualApproval
+     * @return array<string, mixed>
+     */
+    private function serializeManualApproval(User $user, array $manualApproval): array
+    {
+        return [
+            'id' => null,
+            'legal_name' => null,
+            'date_of_birth' => null,
+            'address' => null,
+            'document_type' => null,
+            'document_number_masked' => null,
+            'face_capture_submitted' => false,
+            'document_identity_verified_at' => null,
+            'in_person_face_verified_at' => null,
+            'location_captured' => false,
+            'status' => KycApplication::Approved,
+            'review_note' => $manualApproval['review_note'] ?? null,
+            'reviewed_at' => $manualApproval['reviewed_at'] ?? null,
+            'reviewed_by_id' => $manualApproval['reviewed_by_id'] ?? null,
+            'manual_override' => true,
+            'manual_override_method' => $manualApproval['method'] ?? 'admin_override',
+            'user_name' => $user->name,
         ];
     }
 

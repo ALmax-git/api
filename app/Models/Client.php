@@ -4,8 +4,6 @@ namespace App\Models;
 
 use App\Enums\ClientStatus;
 use App\Enums\ProductType;
-use App\Enums\WalletType;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -78,22 +76,22 @@ class Client extends Model
     protected function casts(): array
     {
         return [
-            'is_verified'                               => 'boolean',
-            'is_registered'                             => 'boolean',
-            'use_almax_gateways'                        => 'boolean',
-            'save_as_gateway'                           => 'boolean',
-            'accept_e_payments'                         => 'boolean',
-            'show_pricing'                              => 'boolean',
-            'allow_pricing_override'                    => 'boolean',
-            'amigo_can_access'                          => 'boolean',
-            'status'                                    => ClientStatus::class,
-            'default_product_type'                      => ProductType::class,
-            'always_use_default_product_type'           => 'boolean',
-            'use_generic_product_categories'            => 'boolean',
-            'use_strict_sales_via_qr_code'              => 'boolean',
-            'use_fifo'                                  => 'boolean',
-            'use_default_pricing'                       => 'boolean',
-            'meta'                                      => 'array',
+            'is_verified' => 'boolean',
+            'is_registered' => 'boolean',
+            'use_almax_gateways' => 'boolean',
+            'save_as_gateway' => 'boolean',
+            'accept_e_payments' => 'boolean',
+            'show_pricing' => 'boolean',
+            'allow_pricing_override' => 'boolean',
+            'amigo_can_access' => 'boolean',
+            'status' => ClientStatus::class,
+            'default_product_type' => ProductType::class,
+            'always_use_default_product_type' => 'boolean',
+            'use_generic_product_categories' => 'boolean',
+            'use_strict_sales_via_qr_code' => 'boolean',
+            'use_fifo' => 'boolean',
+            'use_default_pricing' => 'boolean',
+            'meta' => 'array',
         ];
     }
 
@@ -117,6 +115,7 @@ class Client extends Model
         // ->whereJsonContains('client_client_relations.relationships', 'supply')
         // ->where('clients.is_supplier', true);
     }
+
     public function consumers(): BelongsToMany
     {
         return $this->belongsToMany(
@@ -128,18 +127,22 @@ class Client extends Model
             ->using(ClientClientRelation::class)
             ->whereJsonContains('client_client_relations.relationships', 'supply');
     }
+
     public function product_categories(): HasMany
     {
         return $this->hasMany(ProductCategory::class);
     }
+
     public function xnavs()
     {
         return $this->hasMany(Xnav::class)->orderBy('order');
     }
+
     public function xconfigs()
     {
         return $this->hasMany(Xconfig::class);
     }
+
     public function exceededDiskSpaceLimit($size): int
     {
         return ($this->used_disk_size + $size) > $this->disk_size;
@@ -149,10 +152,12 @@ class Client extends Model
     {
         return $this->belongsTo(User::class, 'user_id');
     }
+
     public function animals(): HasMany
     {
         return $this->hasMany(Animal::class, 'client_id');
     }
+
     public function support_messages(): HasMany
     {
         $query = $this->hasMany(SupportRequest::class, 'client_id');
@@ -164,10 +169,12 @@ class Client extends Model
 
         return $query;
     }
+
     public function alive_animals(): HasMany
     {
         return $this->hasMany(Animal::class, 'client_id')->where('is_alive', true);
     }
+
     /**
      * Get the bots associated with the client.
      */
@@ -175,6 +182,12 @@ class Client extends Model
     {
         return $this->hasMany(Bot::class);
     }
+
+    public function xAppInstallations(): HasMany
+    {
+        return $this->hasMany(XClientInstallation::class);
+    }
+
     public function domain(): BelongsTo
     {
         return $this->belongsTo(Domain::class, 'domain_id');
@@ -184,11 +197,12 @@ class Client extends Model
     {
         // if ($this->logo) {
         // $logos = is_array($this->logo) ? $this->logo : json_decode($this->logo, true);
-        return 'storage/' . $this->logo ?? 'default.png';
+        return 'storage/'.$this->logo ?? 'default.png';
         // }
         // $file = File::where('type', 'business_logo')->where('client_id', $this->id)->first();
         // return $file ? asset('storage/' . $file->path) : asset('default.png');
     }
+
     public function emails(): HasMany
     {
         return $this->hasMany(Email::class);
@@ -233,6 +247,7 @@ class Client extends Model
     {
         $staffs_ids = UserClient::where('client_id', Auth::user()?->client_id ?? $this->id)->where('is_staff', true)->pluck('user_id');
         $staffs = User::whereIn('id', $staffs_ids)->orderBy('name')->get();
+
         return $staffs;
     }
 
@@ -240,6 +255,7 @@ class Client extends Model
     {
         $beneficiaries_ids = UserClient::where('client_id', Auth::user()?->client_id ?? $this->id)->where('is_beneficiary', true)->pluck('user_id');
         $beneficiaries = User::whereIn('id', $beneficiaries_ids)->orderBy('name')->get();
+
         return $beneficiaries;
     }
 
@@ -260,6 +276,7 @@ class Client extends Model
     {
         return $this->hasMany(Product::class);
     }
+
     /**
      * Relationship with the Product model (a client has many products).
      */
@@ -282,6 +299,7 @@ class Client extends Model
 
         return $total_value;
     }
+
     /**
      * Relationship with the Product model (a client has many products).
      */
@@ -319,7 +337,7 @@ class Client extends Model
         return $this->hasMany(CalendarEvent::class);
     }
 
-    public function wallets(): hasMany
+    public function wallets(): HasMany
     {
         return $this->hasMany(Wallet::class, 'client_id');
     }
@@ -328,17 +346,17 @@ class Client extends Model
     {
         return $this->hasOne(Wallet::class, 'client_id')->where('is_default', true)->withDefault(function (Wallet $wallet, Client $client) {
             $wallet->forceFill([
-                'client_id'      => $client->id,
-                'label'           => 'Business Wallet',
-                'address'         => generate_wallet_address($client->id),
-                'number'          => null,
-                'balance'         => 0.00,
-                'locked_balance'  => 0.00,
-                'is_default'      => true,
+                'client_id' => $client->id,
+                'label' => 'Business Wallet',
+                'address' => generate_wallet_address($client->id),
+                'number' => null,
+                'balance' => 0.00,
+                'locked_balance' => 0.00,
+                'is_default' => true,
                 'private_key_encrypted' => '',
                 'is_cold_storage' => false,
-                'status'          => 'active',
-                'created_by'      => 'system',
+                'status' => 'active',
+                'created_by' => 'system',
             ]);
             $client->wallets()->save($wallet);
         });

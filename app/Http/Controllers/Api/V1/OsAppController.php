@@ -48,6 +48,7 @@ class OsAppController extends Controller
             ->with([
                 'activePolicy',
                 'installations' => fn (Relation $query) => $query->where('user_id', $user->id),
+                'clientInstallations' => fn (Relation $query) => $query->where('client_id', $user->client_id),
             ])
             ->where('status', 'published')
             ->where(function (Builder $query): void {
@@ -65,8 +66,8 @@ class OsAppController extends Controller
 
         return response()->json([
             'data' => [
-                'corex' => $this->serializeInstallation($coreX),
-                'apps' => $apps->map(fn (XApp $app): array => $this->serializeInstallation($app))->values(),
+                'corex' => $this->serializeInstallation($coreX, $user),
+                'apps' => $apps->map(fn (XApp $app): array => $this->serializeInstallation($app, $user))->values(),
             ],
         ]);
     }
@@ -121,6 +122,11 @@ class OsAppController extends Controller
                     ->get();
 
                 abort_unless($apps->count() === count($recommendedIds), 422, 'One or more selected apps are unavailable.');
+                abort_if(
+                    $apps->contains(fn (XApp $app): bool => $app->account_scope === 'client'),
+                    422,
+                    'Workspace apps are managed by Core X for each client account.',
+                );
 
                 $purchaseReceipts = $appPayments->chargeForApps(
                     $user,
@@ -185,6 +191,7 @@ class OsAppController extends Controller
         $app = XApp::query()->findOrFail($appId);
         abort_if($app->name === self::CoreXNamespace, 403, 'Core X is required to manage this account.');
         abort_if($app->name === self::WalletServiceNamespace, 403, 'Wallet is a Core X service and cannot be uninstalled.');
+        abort_if($app->account_scope === 'client', 403, 'Workspace apps are managed for the whole client account.');
 
         $uninstalled = DB::transaction(function () use ($app, $user): bool {
             $installation = XUserInstallation::query()
@@ -578,16 +585,31 @@ class OsAppController extends Controller
         $installation->save();
     }
 
-    private function serializeInstallation(XApp $app): array
+    private function serializeInstallation(XApp $app, User $user): array
     {
-        $installation = $app->installations->first();
+        $installation = $app->account_scope === 'client'
+            ? null
+            : $app->installations->first();
         $policy = $app->activePolicy;
-        $installed = $installation?->is_active === true;
+        $clientInstallation = $app->clientInstallations->first();
+        $workspaceEnabled = $clientInstallation?->is_enabled === true;
+        $installed = $app->account_scope === 'client'
+            ? $workspaceEnabled
+            : $installation?->is_active === true;
         $consented = $installed
-            && (! $app->requires_consent
+            && ($app->account_scope === 'client'
+                || ! $app->requires_consent
                 || ($policy !== null
                     && (int) $installation->agreed_policy_id === (int) $policy->id
                     && $installation->consented_at !== null));
+
+        $userAccessible = $app->account_scope !== 'client'
+            || ($workspaceEnabled
+                && $user->is_staff()
+                && filled($app->feature_key)
+                && can_use($app->feature_key)
+                && filled($app->access_permission)
+                && can_access($app->access_permission));
 
         $purchased = $installation?->purchase_transaction_id !== null
             || $installation?->purchase_ledger_transaction_id !== null
@@ -603,6 +625,9 @@ class OsAppController extends Controller
             'icon' => $app->icon_url ?: $app->icon_path,
             'icon_url' => $app->icon_url,
             'status' => $app->status,
+            'account_scope' => $app->account_scope ?: 'user',
+            'feature_key' => $app->feature_key,
+            'access_permission' => $app->access_permission,
             'is_system' => $app->is_system,
             'app_type' => $app->app_type ?: 'native',
             'launch_url' => $app->app_type === 'web' ? $app->launch_url : null,
@@ -616,7 +641,9 @@ class OsAppController extends Controller
             'purchase_amount_minor' => $installation?->purchase_amount_minor,
             'installed' => $installed,
             'consented' => $consented,
-            'installed_and_consented' => $consented,
+            'installed_and_consented' => $consented && $userAccessible,
+            'workspace_enabled' => $workspaceEnabled,
+            'user_accessible' => $userAccessible,
             'policy' => $policy ? $this->serializePolicy($policy) : null,
         ];
     }

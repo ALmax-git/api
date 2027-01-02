@@ -145,7 +145,10 @@ class OsCircleController extends Controller
                     return;
                 }
 
-                $query->whereHas('user.kycApplications', fn (Builder $kycQuery) => $kycQuery->where('status', KycApplication::Approved));
+                $query->whereHas('user', function (Builder $userQuery): void {
+                    $userQuery->whereHas('kycApplications', fn (Builder $kycQuery) => $kycQuery->where('status', KycApplication::Approved))
+                        ->orWhere('meta->co_dev_kyc_manual->status', KycApplication::Approved);
+                });
             })
             ->whereHas('circle', fn (Builder $query) => $query->where('status', 'active'))
             ->with(['circle' => fn (Relation $query) => $query->with('parent:id,name,slug')->withCount('activeMemberships as members_count')])
@@ -376,7 +379,8 @@ class OsCircleController extends Controller
                 ->whereIn('id', $selectedUserIds)
                 ->where(function (Builder $query): void {
                     $query->whereIn('id', [1, 2])
-                        ->orWhereHas('kycApplications', fn (Builder $kycQuery) => $kycQuery->where('status', KycApplication::Approved));
+                        ->orWhereHas('kycApplications', fn (Builder $kycQuery) => $kycQuery->where('status', KycApplication::Approved))
+                        ->orWhere('meta->co_dev_kyc_manual->status', KycApplication::Approved);
                 })
                 ->count();
             abort_unless($approvedUserCount === $selectedUserIds->count(), 422, 'Every selected member must have approved Co Dev identity review.');
@@ -638,10 +642,14 @@ class OsCircleController extends Controller
             $approvedUserIds = KycApplication::query()
                 ->where('status', KycApplication::Approved)
                 ->select('user_id');
+            $manuallyApprovedUserIds = User::query()
+                ->where('meta->co_dev_kyc_manual->status', KycApplication::Approved)
+                ->select('id');
             $recipientUserIds = $circle->activeMemberships()
-                ->where(function (Builder $query) use ($approvedUserIds): void {
+                ->where(function (Builder $query) use ($approvedUserIds, $manuallyApprovedUserIds): void {
                     $query->whereIn('user_id', [1, 2])
-                        ->orWhereIn('user_id', $approvedUserIds);
+                        ->orWhereIn('user_id', $approvedUserIds)
+                        ->orWhereIn('user_id', $manuallyApprovedUserIds);
                 })
                 ->pluck('user_id')
                 ->map(static fn ($id): int => (int) $id)
@@ -680,7 +688,8 @@ class OsCircleController extends Controller
     private function userHasApprovedKyc(User $user): bool
     {
         return in_array((int) $user->getKey(), [1, 2], true)
-            || $user->kycApplications()->where('status', KycApplication::Approved)->exists();
+            || $user->kycApplications()->where('status', KycApplication::Approved)->exists()
+            || data_get($user->meta, 'co_dev_kyc_manual.status') === KycApplication::Approved;
     }
 
     private function userHasCommunityPreApproval(User $user): bool

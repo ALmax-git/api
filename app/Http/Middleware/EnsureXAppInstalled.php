@@ -7,6 +7,7 @@ use App\Models\License;
 use App\Models\User;
 use App\Models\UserClient;
 use App\Models\XApp;
+use App\Models\XClientInstallation;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -68,6 +69,33 @@ class EnsureXAppInstalled
             ->where('is_system', true)
             ->where('status', 'published')
             ->first();
+
+        if ($app?->account_scope === 'client') {
+            abort_unless(
+                $user->is_staff(),
+                403,
+                'Workspace app access requires active staff membership.',
+            );
+
+            $enabledForClient = XClientInstallation::query()
+                ->where('client_id', $user->client_id)
+                ->where('x_app_id', $app->id)
+                ->where('is_enabled', true)
+                ->exists();
+            abort_unless($enabledForClient, 403, 'This app is not enabled for the active workspace.');
+            abort_unless(
+                filled($app->feature_key) && can_use($app->feature_key),
+                403,
+                'The active workspace does not have access to this app feature.',
+            );
+            abort_unless(
+                filled($app->access_permission) && can_access($app->access_permission),
+                403,
+                'Your staff role does not have permission to use this app.',
+            );
+
+            return $next($request);
+        }
 
         abort_unless(
             $app && $app->isInstalledAndConsentedByUser($user),

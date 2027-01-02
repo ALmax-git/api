@@ -9,9 +9,9 @@ use App\Http\Controllers\Api\V1\OsAccountAddressController;
 use App\Http\Controllers\Api\V1\OsAppController;
 use App\Http\Controllers\Api\V1\OsCalendarController;
 use App\Http\Controllers\Api\V1\OsCircleController;
+use App\Http\Controllers\Api\V1\OsCollectorController;
 use App\Http\Controllers\Api\V1\OsConnectController;
 use App\Http\Controllers\Api\V1\OsConnectPublicChannelController;
-use App\Http\Controllers\Api\V1\OsCollectorController;
 use App\Http\Controllers\Api\V1\OsFileMountController;
 use App\Http\Controllers\Api\V1\OsFileShareLinkController;
 use App\Http\Controllers\Api\V1\OsFileSystemController;
@@ -21,6 +21,7 @@ use App\Http\Controllers\Api\V1\OsPosController;
 use App\Http\Controllers\Api\V1\OsReferenceController;
 use App\Http\Controllers\Api\V1\OsStoreCartController;
 use App\Http\Controllers\Api\V1\OsStoreController;
+use App\Http\Controllers\Api\V1\OsSystemAccessController;
 use App\Http\Controllers\Api\V1\OsSystemAdminController;
 use App\Http\Controllers\Api\V1\OsTaskController;
 use App\Http\Controllers\Api\V1\OsWalletAirdropController;
@@ -131,6 +132,10 @@ Route::prefix('v1/')->group(function () {
 
         Route::prefix('os/system')->group(function () {
             Route::get('kyc', [OsKycController::class, 'adminIndex'])->middleware('throttle:60,1');
+            Route::get('kyc/users', [OsKycController::class, 'manualReviewUsers'])->middleware('throttle:60,1');
+            Route::put('kyc/users/{user}/manual-review', [OsKycController::class, 'approveUserManually'])
+                ->whereNumber('user')
+                ->middleware('throttle:30,1');
             Route::put('kyc/{application}', [OsKycController::class, 'review'])
                 ->whereNumber('application')
                 ->middleware('throttle:30,1');
@@ -156,9 +161,29 @@ Route::prefix('v1/')->group(function () {
                 ->whereNumber('circle')
                 ->whereNumber('membership');
             Route::get('client-options', [OsSystemAdminController::class, 'clientOptions'])->middleware('throttle:60,1');
+            Route::get('access-catalog', [OsSystemAccessController::class, 'accessCatalog'])->middleware('throttle:60,1');
+            Route::post('features', [OsSystemAccessController::class, 'storeFeature'])->middleware('throttle:20,1');
+            Route::put('features/{feature}', [OsSystemAccessController::class, 'updateFeature'])->whereNumber('feature')->middleware('throttle:30,1');
+            Route::post('permissions', [OsSystemAccessController::class, 'storePermission'])->middleware('throttle:20,1');
+            Route::put('permissions/{permission}', [OsSystemAccessController::class, 'updatePermission'])->whereNumber('permission')->middleware('throttle:30,1');
+            Route::get('clients/{client}/roles', [OsSystemAccessController::class, 'clientRoles'])->whereNumber('client')->middleware('throttle:60,1');
+            Route::post('clients/{client}/roles', [OsSystemAccessController::class, 'storeClientRole'])->whereNumber('client')->middleware('throttle:20,1');
+            Route::put('clients/{client}/roles/{role}', [OsSystemAccessController::class, 'updateClientRole'])
+                ->whereNumber('client')
+                ->whereNumber('role')
+                ->middleware('throttle:30,1');
+            Route::get('clients/{client}/staff-access', [OsSystemAccessController::class, 'clientStaffAccess'])
+                ->whereNumber('client')
+                ->middleware('throttle:60,1');
+            Route::put('clients/{client}/staff-access/{user}', [OsSystemAccessController::class, 'updateClientStaffRoles'])
+                ->whereNumber('client')
+                ->whereNumber('user')
+                ->middleware('throttle:30,1');
             Route::get('clients', [OsSystemAdminController::class, 'clients'])->middleware('throttle:60,1');
             Route::put('clients/{client}', [OsSystemAdminController::class, 'updateClient'])->whereNumber('client')->middleware('throttle:30,1');
             Route::post('clients/{client}/licenses', [OsSystemAdminController::class, 'issueClientLicense'])->whereNumber('client')->middleware('throttle:30,1');
+            Route::get('clients/{client}/apps', [OsSystemAdminController::class, 'clientApps'])->whereNumber('client')->middleware('throttle:60,1');
+            Route::put('clients/{client}/apps', [OsSystemAdminController::class, 'updateClientApps'])->whereNumber('client')->middleware('throttle:30,1');
             Route::get('developers', [OsSystemAdminController::class, 'developers'])->middleware('throttle:60,1');
             Route::put('developers/{developer}', [OsSystemAdminController::class, 'updateDeveloper'])->whereNumber('developer')->middleware('throttle:30,1');
             Route::get('apps', [OsSystemAdminController::class, 'apps'])->middleware('throttle:60,1');
@@ -270,6 +295,19 @@ Route::prefix('v1/')->group(function () {
                 Route::put('{address}', [OsAccountAddressController::class, 'update'])->whereNumber('address')->middleware('throttle:30,1');
                 Route::patch('{address}/default', [OsAccountAddressController::class, 'setDefault'])->whereNumber('address')->middleware('throttle:30,1');
                 Route::delete('{address}', [OsAccountAddressController::class, 'destroy'])->whereNumber('address')->middleware('throttle:30,1');
+            });
+
+        Route::prefix('os/settings/workspace/staff')
+            ->middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')
+            ->group(function (): void {
+                Route::get('/', [OsStoreController::class, 'workspaceStaff'])->middleware('throttle:60,1');
+                Route::post('/', [OsStoreController::class, 'createStaff'])->middleware('throttle:30,1');
+                Route::put('{staff}/roles', [OsStoreController::class, 'updateWorkspaceStaffRoles'])
+                    ->whereNumber('staff')
+                    ->middleware('throttle:30,1');
+                Route::delete('{staff}', [OsStoreController::class, 'removeWorkspaceStaff'])
+                    ->whereNumber('staff')
+                    ->middleware('throttle:30,1');
             });
 
         Route::middleware(EnsureXAppInstalled::class.':com.almaxcloud.corex')->group(function () {

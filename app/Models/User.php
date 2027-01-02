@@ -390,6 +390,7 @@ class User extends Authenticatable
         return UserClient::where('user_id', $this->id)
             ->where('is_staff', true)
             ->where('client_id', $this->client_id)
+            ->whereNull('deleted_at')
             ->exists();
     }
 

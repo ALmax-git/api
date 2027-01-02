@@ -11,8 +11,10 @@ use App\Models\Domain;
 use App\Models\License;
 use App\Models\User;
 use App\Models\XApp;
+use App\Models\XClientInstallation;
 use App\Models\XDeveloper;
 use App\Notifications\CoDevReviewStatusNotification;
+use App\Notifications\CoreXUserStatusNotification;
 use BackedEnum;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -103,9 +105,16 @@ class OsSystemAdminController extends Controller
             ],
         ]);
 
-        $updatedUser = DB::transaction(function () use ($request, $user, $validated): User {
+        [$updatedUser, $statusChanged] = DB::transaction(function () use ($request, $user, $validated): array {
             $lockedUser = User::query()->lockForUpdate()->findOrFail($user->getKey());
             abort_if(in_array((int) $lockedUser->getKey(), [1, 2], true), 403, 'The Core X system administrator accounts are protected from status changes.');
+            $currentStatus = $lockedUser->status instanceof UserStatus
+                ? $lockedUser->status->value
+                : (string) $lockedUser->status;
+            $statusChanged = $currentStatus !== $validated['status'];
+            if (! $statusChanged) {
+                return [$lockedUser, false];
+            }
 
             $meta = is_array($lockedUser->meta) ? $lockedUser->meta : [];
             $history = is_array($meta['corex_admin_status_history'] ?? null)
@@ -127,8 +136,23 @@ class OsSystemAdminController extends Controller
                 $lockedUser->tokens()->delete();
             }
 
-            return $lockedUser;
+            return [$lockedUser, true];
         });
+
+        if ($statusChanged && filled($updatedUser->email)) {
+            try {
+                $updatedUser->notify(new CoreXUserStatusNotification(
+                    $validated['status'],
+                    filled($validated['reason'] ?? null) ? trim($validated['reason']) : null,
+                ));
+            } catch (Throwable $exception) {
+                Log::warning('Core X account status notification could not be sent.', [
+                    'user_id' => $updatedUser->getKey(),
+                    'status' => $validated['status'],
+                    'exception' => $exception->getMessage(),
+                ]);
+            }
+        }
 
         return response()->json([
             'message' => 'User account status updated.',
@@ -520,6 +544,89 @@ class OsSystemAdminController extends Controller
                 'app' => $this->serializeDeveloperApp($app->fresh(['developer.user:id,name,email', 'activePolicy'])),
             ],
         ]);
+    }
+
+    public function clientApps(Request $request, Client $client): JsonResponse
+    {
+        $this->authorizeSystemAdmin($request);
+        $apps = XApp::query()
+            ->where('is_system', true)
+            ->where('account_scope', 'client')
+            ->where('status', 'published')
+            ->orderBy('tagline')
+            ->get();
+        $installations = XClientInstallation::query()
+            ->where('client_id', $client->id)
+            ->whereIn('x_app_id', $apps->modelKeys())
+            ->get()
+            ->keyBy('x_app_id');
+
+        return response()->json([
+            'data' => [
+                'client' => ['id' => $client->id, 'name' => $client->name],
+                'apps' => $apps->map(function (XApp $app) use ($installations): array {
+                    $installation = $installations->get($app->id);
+
+                    return [
+                        'id' => $app->id,
+                        'namespace' => $app->name,
+                        'display_name' => $app->tagline ?: Str::headline(Str::afterLast($app->name, '.')),
+                        'feature_key' => $app->feature_key,
+                        'access_permission' => $app->access_permission,
+                        'enabled' => $installation?->is_enabled === true,
+                    ];
+                })->values(),
+            ],
+        ]);
+    }
+
+    public function updateClientApps(Request $request, Client $client): JsonResponse
+    {
+        $this->authorizeSystemAdmin($request);
+        $validated = $request->validate([
+            'app_ids' => ['present', 'array', 'max:100'],
+            'app_ids.*' => ['integer', 'distinct'],
+        ]);
+        $requestedIds = array_map('intval', $validated['app_ids']);
+        $apps = XApp::query()
+            ->where('is_system', true)
+            ->where('account_scope', 'client')
+            ->where('status', 'published')
+            ->whereIn('id', $requestedIds)
+            ->get();
+
+        abort_unless($apps->count() === count($requestedIds), 422, 'One or more selected workspace apps are unavailable.');
+
+        DB::transaction(function () use ($request, $client, $requestedIds): void {
+            Client::query()->lockForUpdate()->findOrFail($client->id);
+            $managedApps = XApp::query()
+                ->where('is_system', true)
+                ->where('account_scope', 'client')
+                ->where('status', 'published')
+                ->lockForUpdate()
+                ->get();
+
+            foreach ($managedApps as $app) {
+                $enabled = in_array((int) $app->id, $requestedIds, true);
+                $installation = XClientInstallation::query()
+                    ->where('client_id', $client->id)
+                    ->where('x_app_id', $app->id)
+                    ->lockForUpdate()
+                    ->first() ?? new XClientInstallation([
+                        'client_id' => $client->id,
+                        'x_app_id' => $app->id,
+                    ]);
+
+                $installation->fill([
+                    'is_enabled' => $enabled,
+                    'enabled_by_user_id' => $enabled ? (int) $request->user()->getAuthIdentifier() : null,
+                    'enabled_at' => $enabled ? ($installation->enabled_at ?? now()) : null,
+                    'disabled_at' => $enabled ? null : now(),
+                ])->save();
+            }
+        }, attempts: 3);
+
+        return $this->clientApps($request, $client);
     }
 
     public function domains(Request $request): JsonResponse

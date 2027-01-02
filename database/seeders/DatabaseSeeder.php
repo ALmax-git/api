@@ -20,6 +20,9 @@ class DatabaseSeeder extends Seeder
             'email' => 'test@example.com',
         ]);
 
-        $this->call(CoreXSystemAppsSeeder::class);
+        $this->call([
+            CoreXSystemAppsSeeder::class,
+            CoreXAccessSeeder::class,
+        ]);
     }
 }

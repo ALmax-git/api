@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Enums\JournalEntryType;
 use App\Enums\ProductStatus;
 use App\Enums\ProductType;
+use App\Enums\RoleStatus;
 use App\Enums\StockStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Client;
@@ -16,13 +17,16 @@ use App\Models\ProductCategory;
 use App\Models\ProductLike;
 use App\Models\ProductMedia;
 use App\Models\ProductVariant;
+use App\Models\Role;
 use App\Models\Sale;
 use App\Models\Stock;
 use App\Models\StockEntry;
 use App\Models\User;
 use App\Models\UserClient;
+use App\Models\UserRole;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -143,17 +147,20 @@ class OsStoreController extends Controller
                 $staffUser->forceFill(['client_id' => $client->id])->save();
             }
 
-            UserClient::query()->updateOrCreate(
-                [
+            $membership = UserClient::query()
+                ->where('user_id', $staffUser->id)
+                ->where('client_id', $client->id)
+                ->lockForUpdate()
+                ->first() ?? new UserClient([
                     'user_id' => $staffUser->id,
                     'client_id' => $client->id,
-                ],
-                [
-                    'is_staff' => true,
-                    'staff_number' => trim($data['phone_number']),
-                    'enroll_by_id' => $actor->id,
-                ],
-            );
+                ]);
+            $membership->forceFill([
+                'is_staff' => true,
+                'staff_number' => trim($data['phone_number']),
+                'enroll_by_id' => $actor->id,
+                'deleted_at' => null,
+            ])->save();
 
             return [$staffUser, $accountCreated];
         });
@@ -194,6 +201,160 @@ class OsStoreController extends Controller
                 'access' => user_access($staffUser->id),
             ],
         ], Response::HTTP_CREATED);
+    }
+
+    public function workspaceStaff(Request $request): JsonResponse
+    {
+        $client = $this->activeClient($request);
+        $this->authorizeWorkspaceStaffManagement($request, $client);
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'page' => ['sometimes', 'integer', 'min:1'],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $staffQuery = UserClient::query()
+            ->with('user:id,name,email,phone_number')
+            ->whereHas('user')
+            ->where('client_id', $client->id)
+            ->where('is_staff', true)
+            ->whereNull('deleted_at');
+        $search = trim((string) ($filters['search'] ?? ''));
+
+        if ($search !== '') {
+            $staffQuery->whereHas('user', function (Builder $userQuery) use ($search): void {
+                $userQuery->where('name', 'like', "%{$search}%")
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('phone_number', 'like', "%{$search}%");
+            });
+        }
+
+        $memberships = $staffQuery->orderBy('id')->paginate($filters['per_page'] ?? 50);
+        $userIds = $memberships->getCollection()->pluck('user_id')->map(fn ($id): int => (int) $id)->all();
+        $roleIdsByUser = DB::table('user_roles')
+            ->join('roles', 'roles.id', '=', 'user_roles.role_id')
+            ->where('user_roles.client_id', $client->id)
+            ->where('roles.status', RoleStatus::ACTIVE->value)
+            ->where(function (QueryBuilder $roleQuery) use ($client): void {
+                $roleQuery->where('roles.client_id', $client->id)->orWhere('roles.is_universal', true);
+            })
+            ->whereIn('user_roles.user_id', $userIds)
+            ->get(['user_roles.user_id', 'user_roles.role_id'])
+            ->groupBy('user_id')
+            ->map(fn ($assignments) => $assignments->pluck('role_id')->map(fn ($id): int => (int) $id)->unique()->values()->all());
+        $roles = Role::query()
+            ->where('status', RoleStatus::ACTIVE->value)
+            ->where(function (Builder $roleQuery) use ($client): void {
+                $roleQuery->where('client_id', $client->id)->orWhere('is_universal', true);
+            })
+            ->orderByDesc('is_universal')
+            ->orderBy('title')
+            ->get(['id', 'title', 'description', 'is_universal']);
+
+        return response()->json([
+            'data' => [
+                'client' => ['id' => make_uuid((int) $client->id, 'client'), 'name' => $client->name],
+                'staff' => $memberships->getCollection()->map(function (UserClient $membership) use ($roleIdsByUser): array {
+                    $user = $membership->user;
+
+                    return [
+                        'id' => (int) $user->id,
+                        'uuid' => make_uuid((int) $user->id, 'user'),
+                        'name' => $user->name,
+                        'email' => $user->email,
+                        'phone_number' => $user->phone_number,
+                        'role_ids' => $roleIdsByUser->get($user->id, []),
+                    ];
+                })->values(),
+                'roles' => $roles->map(fn (Role $role): array => [
+                    'id' => (int) $role->id,
+                    'title' => $role->title,
+                    'description' => $role->description,
+                    'is_universal' => (bool) $role->is_universal,
+                ])->values(),
+                'pagination' => [
+                    'current_page' => $memberships->currentPage(),
+                    'last_page' => $memberships->lastPage(),
+                    'per_page' => $memberships->perPage(),
+                    'total' => $memberships->total(),
+                ],
+            ],
+        ]);
+    }
+
+    public function updateWorkspaceStaffRoles(Request $request, User $staff): JsonResponse
+    {
+        $client = $this->activeClient($request);
+        $this->authorizeWorkspaceStaffManagement($request, $client);
+        abort_if((int) $client->user_id === (int) $staff->id, 403, 'The workspace owner cannot be managed as staff.');
+        $validated = $request->validate([
+            'role_ids' => ['present', 'array', 'max:100'],
+            'role_ids.*' => ['integer', 'distinct'],
+        ]);
+        $roleIds = array_map('intval', $validated['role_ids']);
+
+        DB::transaction(function () use ($client, $staff, $roleIds): void {
+            UserClient::query()
+                ->where('client_id', $client->id)
+                ->where('user_id', $staff->id)
+                ->where('is_staff', true)
+                ->whereNull('deleted_at')
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $eligibleRoleCount = Role::query()
+                ->where('status', RoleStatus::ACTIVE->value)
+                ->whereIn('id', $roleIds)
+                ->where(function (Builder $roleQuery) use ($client): void {
+                    $roleQuery->where('client_id', $client->id)->orWhere('is_universal', true);
+                })
+                ->lockForUpdate()
+                ->count();
+            abort_unless($eligibleRoleCount === count($roleIds), 422, 'One or more selected roles are not active or do not belong to this workspace.');
+
+            UserRole::query()
+                ->where('client_id', $client->id)
+                ->where('user_id', $staff->id)
+                ->delete();
+
+            foreach ($roleIds as $roleId) {
+                UserRole::query()->create([
+                    'user_id' => $staff->id,
+                    'role_id' => $roleId,
+                    'client_id' => $client->id,
+                ]);
+            }
+        }, attempts: 3);
+
+        return response()->json([
+            'message' => 'Staff role assignments saved.',
+            'data' => ['user_id' => (int) $staff->id, 'role_ids' => $roleIds],
+        ]);
+    }
+
+    public function removeWorkspaceStaff(Request $request, User $staff): JsonResponse
+    {
+        $client = $this->activeClient($request);
+        $this->authorizeWorkspaceStaffManagement($request, $client);
+        abort_if((int) $client->user_id === (int) $staff->id, 403, 'The workspace owner cannot be removed as staff.');
+
+        DB::transaction(function () use ($client, $staff): void {
+            $membership = UserClient::query()
+                ->where('client_id', $client->id)
+                ->where('user_id', $staff->id)
+                ->where('is_staff', true)
+                ->whereNull('deleted_at')
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $membership->forceFill(['is_staff' => false, 'deleted_at' => now()])->save();
+            UserRole::query()
+                ->where('client_id', $client->id)
+                ->where('user_id', $staff->id)
+                ->delete();
+        }, attempts: 3);
+
+        return response()->json(['message' => 'Staff access was removed from this workspace.']);
     }
 
     public function products(Request $request): JsonResponse
@@ -1471,6 +1632,22 @@ class OsStoreController extends Controller
         // }
 
         return $query->first();
+    }
+
+    private function authorizeWorkspaceStaffManagement(Request $request, Client $client): User
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, Response::HTTP_UNAUTHORIZED);
+        $isWorkspaceOwner = (int) $client->user_id === (int) $user->getKey();
+        $hasStaffManagementPermission = check_if(user_access($user), 'staff_management');
+
+        abort_unless(
+            $isWorkspaceOwner || $hasStaffManagementPermission,
+            Response::HTTP_FORBIDDEN,
+            'Staff management requires workspace owner access or the staff_management permission.',
+        );
+
+        return $user;
     }
 
     private function activeClient(Request $request): Client

@@ -518,6 +518,17 @@ class SetupController extends Controller
             'category' => $client->category?->title,
             'status' => $client->status?->value ?? (string) $client->status,
             'is_owner' => (int) $client->user_id === (int) $user->id,
+            'can_manage_staff' => (int) $client->user_id === (int) $user->id
+                || DB::table('user_roles')
+                    ->join('roles', 'roles.id', '=', 'user_roles.role_id')
+                    ->join('role_permissions', 'role_permissions.role_id', '=', 'roles.id')
+                    ->join('permissions', 'permissions.id', '=', 'role_permissions.permission_id')
+                    ->where('user_roles.user_id', $user->id)
+                    ->where('user_roles.client_id', $client->id)
+                    ->where('roles.status', 'active')
+                    ->where('permissions.status', 'active')
+                    ->where('permissions.label', 'staff_management')
+                    ->exists(),
         ];
     }
 

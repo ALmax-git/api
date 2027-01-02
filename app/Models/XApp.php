@@ -28,6 +28,9 @@ class XApp extends Model
         'app_type',
         'launch_url',
         'requested_permissions',
+        'account_scope',
+        'feature_key',
+        'access_permission',
         'status',
     ];
 
@@ -94,6 +97,11 @@ class XApp extends Model
     public function installations(): HasMany
     {
         return $this->hasMany(XUserInstallation::class);
+    }
+
+    public function clientInstallations(): HasMany
+    {
+        return $this->hasMany(XClientInstallation::class);
     }
 
     // --- UTILITY METHODS ---

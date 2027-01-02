@@ -17,6 +17,7 @@ use App\helpers\RequestTracker;
 use App\Models\Blog;
 use App\Models\Client;
 use App\Models\Domain;
+use App\Models\Feature;
 use App\Models\FileShare;
 use App\Models\JournalEntry;
 use App\Models\PosCart;
@@ -30,6 +31,7 @@ use App\Models\Todo;
 use App\Models\User;
 use App\Models\Wallet;
 use App\Models\WalletAsset;
+use App\Models\XClientInstallation;
 use Flutterwave\Controller\PaymentController;
 use Flutterwave\EventHandlers\ModalEventHandler as PaymentHandler;
 use Flutterwave\Flutterwave;
@@ -346,9 +348,28 @@ if (! function_exists('client_access')) {
         foreach ($client->plans as $plan) {
             $features = $plan->features;
             foreach ($features as $feature) {
-                $client_features[] = $feature->label;
+                if ($feature->status === 'active') {
+                    $client_features[] = $feature->label;
+                }
             }
         }
+
+        $workspaceFeatureKeys = XClientInstallation::query()
+            ->with('app:id,feature_key')
+            ->where('client_id', $client->id)
+            ->where('is_enabled', true)
+            ->get()
+            ->pluck('app.feature_key')
+            ->filter()
+            ->all();
+
+        $workspaceFeatures = Feature::query()
+            ->whereIn('label', $workspaceFeatureKeys)
+            ->where('status', 'active')
+            ->pluck('label')
+            ->all();
+
+        $client_features = array_merge($client_features, $workspaceFeatures);
 
         return $client_features;
     }

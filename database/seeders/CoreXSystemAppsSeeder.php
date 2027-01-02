@@ -47,6 +47,9 @@ class CoreXSystemAppsSeeder extends Seeder
                     'is_system' => true,
                     'requires_consent' => true,
                     'install_price_minor' => $definition['install_price_minor'],
+                    'account_scope' => $definition['account_scope'] ?? 'user',
+                    'feature_key' => $definition['feature_key'] ?? null,
+                    'access_permission' => $definition['access_permission'] ?? null,
                     'status' => 'published',
                 ]);
                 $app->save();
@@ -57,7 +60,7 @@ class CoreXSystemAppsSeeder extends Seeder
     }
 
     /**
-     * @return array<string, array{title: string, description: string, install_price_minor: int}>
+     * @return array<string, array{title: string, description: string, install_price_minor: int, account_scope?: string, feature_key?: string, access_permission?: string}>
      */
     private function systemApps(): array
     {
@@ -111,6 +114,9 @@ class CoreXSystemAppsSeeder extends Seeder
                 'title' => 'Realtor',
                 'description' => 'A starter workspace app for real estate workflows. This initial version is an empty template and does not process real estate or customer data.',
                 'install_price_minor' => 0,
+                'account_scope' => 'client',
+                'feature_key' => 'realtor',
+                'access_permission' => 'realtor_access',
             ],
             'com.almaxcloud.music' => [
                 'title' => 'Music',
@@ -141,6 +147,9 @@ class CoreXSystemAppsSeeder extends Seeder
                 'title' => 'Collector',
                 'description' => 'Manage a workspace fleet, driver assignments, daily remittance targets and collections, vehicle operating expenses, and monthly financial reports.',
                 'install_price_minor' => 0,
+                'account_scope' => 'client',
+                'feature_key' => 'collector',
+                'access_permission' => 'collector_access',
             ],
             'com.almaxcloud.pos' => [
                 'title' => 'POS Terminal',

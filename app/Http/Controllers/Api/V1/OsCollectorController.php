@@ -495,7 +495,12 @@ class OsCollectorController extends Controller
             ->first();
         abort_unless($client, Response::HTTP_CONFLICT, 'Choose an active workspace before using Collector.');
         abort_unless(
-            (int) $client->user_id === (int) $user->id || check_if(user_access($user->id), 'staff_management'),
+            $user->is_staff(),
+            Response::HTTP_FORBIDDEN,
+            'Collector is available to active workspace staff only.',
+        );
+        abort_unless(
+            (int) $client->user_id === (int) $user->id || can_access('staff_management'),
             Response::HTTP_FORBIDDEN,
             'Workspace management access is required to use Collector.',
         );

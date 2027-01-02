@@ -14,6 +14,7 @@ class CoDevReviewStatusNotification extends Notification implements ShouldQueue
     public function __construct(
         public string $reviewType,
         public string $status,
+        public bool $manualOverride = false,
     ) {}
 
     /**
@@ -41,11 +42,16 @@ class CoDevReviewStatusNotification extends Notification implements ShouldQueue
             default => 'updated',
         };
 
-        return (new MailMessage)
+        $mail = (new MailMessage)
             ->subject('Your Co Dev '.$reviewLabel.' status changed')
             ->greeting('Hello '.($notifiable->name ?: 'Core X user').',')
-            ->line('Your Co Dev '.$reviewLabel.' has been '.$statusLabel.'.')
-            ->line('Sign in to Core X and open the KYC page to view the current status and next steps.');
+            ->line('Your Co Dev '.$reviewLabel.' has been '.$statusLabel.'.');
+
+        if ($this->manualOverride && $this->reviewType === 'identity') {
+            $mail->line('A Core X administrator recorded this decision as a manual review; no KYC application was submitted for this approval.');
+        }
+
+        return $mail->line('Sign in to Core X and open the KYC page to view the current status and next steps.');
     }
 
     /**
@@ -58,6 +64,7 @@ class CoDevReviewStatusNotification extends Notification implements ShouldQueue
         return [
             'review_type' => $this->reviewType,
             'status' => $this->status,
+            'manual_override' => $this->manualOverride,
         ];
     }
 }
