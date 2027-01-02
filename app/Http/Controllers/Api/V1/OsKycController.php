@@ -422,7 +422,7 @@ class OsKycController extends Controller
 
         return response()->json([
             'data' => [
-                'users' => $users->getCollection()->map(function (User $user): array {
+                'users' => $users->getCollection()->map(function (User $user) use ($view): array {
                     $latestApplication = $user->kycApplications()->latest('id')->first();
                     $status = $user->status instanceof UserStatus ? $user->status->value : (string) $user->status;
 
@@ -448,18 +448,60 @@ class OsKycController extends Controller
         ]);
     }
 
-    public function approveUserManually(Request $request, User $user): JsonResponse
+    public function resolveManualReviewUser(Request $request): JsonResponse
     {
         $this->authorizeCoreXAdmin($request);
-        abort_if(in_array((int) $user->getKey(), [1, 2], true), 403, 'Core X administrator accounts are not eligible for manual KYC approval.');
         $validated = $request->validate([
-            'review_note' => ['required', 'string', 'min:5', 'max:2000'],
-            'activate_account' => ['sometimes', 'boolean'],
+            'uuid' => ['required', 'string', 'max:100'],
         ]);
-        $reviewNote = trim($validated['review_note']);
-        $activateAccount = (bool) ($validated['activate_account'] ?? false);
+        $user = $this->resolveManualKycUser($validated['uuid']);
+        $latestApplication = $user->kycApplications()->latest('id')->first();
+        $hasReviewApplication = $user->kycApplications()
+            ->whereIn('status', [KycApplication::Pending, KycApplication::UnderReview])
+            ->exists();
+        $hasApprovedApplication = $user->kycApplications()->where('status', KycApplication::Approved)->exists();
+        $hasManualApproval = data_get($user->meta, 'co_dev_kyc_manual.status') === KycApplication::Approved;
+        $status = $user->status instanceof UserStatus ? $user->status->value : (string) $user->status;
+        $statusCanActivate = in_array($status, [UserStatus::ACTIVE->value, UserStatus::INACTIVE->value, UserStatus::PENDING_VERIFICATION->value], true);
+        $blockedReason = match (true) {
+            $hasReviewApplication => 'This user already has a KYC application awaiting review.',
+            $hasApprovedApplication => 'This user already has an approved KYC application.',
+            $hasManualApproval => 'This user already has a manual KYC approval.',
+            ! $statusCanActivate => 'This account status cannot be activated through manual KYC approval.',
+            default => null,
+        };
 
-        [$updatedUser, $activatedInvitationIds, $accountStatusChanged] = DB::transaction(function () use ($user, $request, $reviewNote, $activateAccount): array {
+        return response()->json([
+            'data' => [
+                'user' => [
+                    'id' => (int) $user->getKey(),
+                    'uuid' => make_uuid((int) $user->getKey(), 'user'),
+                    'name' => $user->name,
+                    'email' => $user->email,
+                    'phone_number' => $user->phone_number,
+                    'email_verified' => filled($user->email_verified_at),
+                    'account_status' => $status,
+                    'kyc_application_status' => $latestApplication?->status,
+                    'can_approve' => $blockedReason === null,
+                    'blocked_reason' => $blockedReason,
+                ],
+            ],
+        ]);
+    }
+
+    public function approveUserManually(Request $request, string $identifier): JsonResponse
+    {
+        $this->authorizeCoreXAdmin($request);
+        $user = $this->resolveManualKycUser($identifier);
+        $validated = $request->validate([
+            'review_note' => ['sometimes', 'nullable', 'string', 'max:2000'],
+        ]);
+        $reviewNote = trim((string) ($validated['review_note'] ?? ''));
+        if ($reviewNote === '') {
+            $reviewNote = 'Manual KYC approval by a Core X administrator using the user UUID.';
+        }
+
+        [$updatedUser, $activatedInvitationIds, $accountStatusChanged] = DB::transaction(function () use ($user, $request, $reviewNote): array {
             $lockedUser = User::query()->lockForUpdate()->findOrFail($user->getKey());
             abort_if(
                 $lockedUser->kycApplications()
@@ -478,14 +520,11 @@ class OsKycController extends Controller
             $currentStatus = $lockedUser->status instanceof UserStatus
                 ? $lockedUser->status->value
                 : (string) $lockedUser->status;
-            if ($activateAccount) {
-                abort_unless(filled($lockedUser->email_verified_at), 422, 'Verify this user’s email before activating their account.');
-                abort_unless(
-                    in_array($currentStatus, [UserStatus::ACTIVE->value, UserStatus::INACTIVE->value, UserStatus::PENDING_VERIFICATION->value], true),
-                    422,
-                    'A suspended, banned, rejected, or deactivated account cannot be activated through KYC review.',
-                );
-            }
+            abort_unless(
+                in_array($currentStatus, [UserStatus::ACTIVE->value, UserStatus::INACTIVE->value, UserStatus::PENDING_VERIFICATION->value], true),
+                422,
+                'A suspended, banned, rejected, or deactivated account cannot be activated through KYC review.',
+            );
 
             $reviewedAt = now();
             $reviewerId = (int) $request->user()->getAuthIdentifier();
@@ -493,7 +532,7 @@ class OsKycController extends Controller
             $manualHistory = is_array($meta['co_dev_kyc_manual_history'] ?? null)
                 ? $meta['co_dev_kyc_manual_history']
                 : [];
-            $statusAfter = $activateAccount && $currentStatus !== UserStatus::ACTIVE->value
+            $statusAfter = $currentStatus !== UserStatus::ACTIVE->value
                 ? UserStatus::ACTIVE->value
                 : $currentStatus;
             $accountStatusChanged = $statusAfter !== $currentStatus;
@@ -505,6 +544,7 @@ class OsKycController extends Controller
                 'reviewed_at' => $reviewedAt->toIso8601String(),
                 'account_status_before' => $currentStatus,
                 'account_status_after' => $statusAfter,
+                'email_verification_overridden' => blank($lockedUser->email_verified_at),
             ];
             $manualHistory[] = $reviewRecord;
             $meta['co_dev_kyc_manual'] = $reviewRecord;
@@ -581,6 +621,7 @@ class OsKycController extends Controller
                     'name' => $updatedUser->name,
                     'email' => $updatedUser->email,
                     'account_status' => $updatedUser->status?->value ?? (string) $updatedUser->status,
+                    'email_verified' => filled($updatedUser->email_verified_at),
                     'manual_approval' => data_get($updatedUser->meta, 'co_dev_kyc_manual'),
                 ],
                 'activated_circle_invitations' => count($activatedInvitationIds),
@@ -921,6 +962,25 @@ class OsKycController extends Controller
     private function authorizeCoreXAdmin(Request $request): void
     {
         abort_unless(in_array((int) $request->user()?->getAuthIdentifier(), [1, 2], true), 403, 'KYC review is restricted to the Core X administrators.');
+    }
+
+    private function resolveManualKycUser(string $identifier): User
+    {
+        $uuid = trim(ltrim(trim($identifier), '@'));
+        abort_unless(preg_match('/^[a-fA-F0-9]{4,64}$/D', $uuid) === 1, 422, 'Enter a valid Core X user UUID such as @ac3d33.');
+
+        $userId = get_id($uuid, 'user');
+        abort_if($userId < 1, 404, 'No Core X account matches that UUID.');
+
+        $user = User::query()->findOrFail($userId);
+        abort_unless(
+            hash_equals(strtolower(make_uuid((int) $user->getKey(), 'user')), strtolower($uuid)),
+            404,
+            'No Core X account matches that UUID.',
+        );
+        abort_if(in_array((int) $user->getKey(), [1, 2], true), 403, 'Core X administrator accounts are not eligible for manual KYC approval.');
+
+        return $user;
     }
 
     private function resolveKycReturnUrl(?string $returnUrl): ?string

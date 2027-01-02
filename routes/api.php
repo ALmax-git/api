@@ -133,8 +133,8 @@ Route::prefix('v1/')->group(function () {
         Route::prefix('os/system')->group(function () {
             Route::get('kyc', [OsKycController::class, 'adminIndex'])->middleware('throttle:60,1');
             Route::get('kyc/users', [OsKycController::class, 'manualReviewUsers'])->middleware('throttle:60,1');
-            Route::put('kyc/users/{user}/manual-review', [OsKycController::class, 'approveUserManually'])
-                ->whereNumber('user')
+            Route::get('kyc/users/resolve', [OsKycController::class, 'resolveManualReviewUser'])->middleware('throttle:60,1');
+            Route::put('kyc/users/{identifier}/manual-review', [OsKycController::class, 'approveUserManually'])
                 ->middleware('throttle:30,1');
             Route::put('kyc/{application}', [OsKycController::class, 'review'])
                 ->whereNumber('application')
